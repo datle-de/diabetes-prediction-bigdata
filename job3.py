@@ -32,41 +32,46 @@ def doc_input():
 # mot record co thoa toan bo dieu kien loc khong
 def thoa(doc, dk):
     for ten, truong in KHOANG.items():
-        khoang = dk.get(ten)
+        khoang = dk[ten]
         if khoang and not (khoang[0] <= doc[truong] <= khoang[1]):
             return False
-    if dk.get("gioi") and doc["gender"] not in dk["gioi"]:
+    if dk["gioi"] and doc["gender"] not in dk["gioi"]:
         return False
-    if dk.get("hut") and doc["smoking_history"] not in dk["hut"]:
+    if dk["hut"] and doc["smoking_history"] not in dk["hut"]:
         return False
-    for ten, truong in (("nhan", "diabetes"), ("cao_ha", "hypertension"), ("benh_tim", "heart_disease")):
-        if dk.get(ten) is not None and doc[truong] != dk[ten]:
-            return False
+    if dk["nhan"] is not None and doc["diabetes"] != dk["nhan"]:
+        return False
+    if dk["cao_ha"] is not None and doc["hypertension"] != dk["cao_ha"]:
+        return False
+    if dk["benh_tim"] is not None and doc["heart_disease"] != dk["benh_tim"]:
+        return False
     return True
 
 
-# map: chi phat ra record thoa dieu kien, bo qua record con lai.
-# Giong Lab 2 cau 7 (loc record theo dieu kien cot), khac o cho reduce tra ve
-# ca danh sach chu khong chi con dem.
+# map: record thoa dieu kien -> cap ("khop", record); khong thoa thi bo qua
 def map_fn(doc, dk):
     if thoa(doc, dk):
-        yield "khop", doc
+        return [("khop", doc)]
+    return []
 
 
-# mot map task: chi co map(). Khong combine va khong partition:
-#   - chi mot khoa ("khop") -> partition thanh nhieu Region la vo nghia.
-#   - reduce can chinh danh sach record de hien thi, gom cuc bo khong bot duoc
-#     khoi luong phai chuyen qua shuffle -> combine khong co loi gi.
+# mot map task: chi co map(), khong combine va khong partition (ly do: kien_truc.txt)
+# nen ca dau ra cua map la mot Region duy nhat
 def map_task(split, dk):
-    return [kv for doc in split for kv in map_fn(doc, dk)]
+    region = []
+    for doc in split:
+        region += map_fn(doc, dk)
+    return region
 
 
 # shuffle: gom output cac map task theo khoa
-def shuffle(cac_task_pairs):
+def shuffle(cac_map_out):
     g = {}
-    for pairs in cac_task_pairs:
-        for khoa, val in pairs:
-            g.setdefault(khoa, []).append(val)
+    for region in cac_map_out:
+        for khoa, val in region:
+            if khoa not in g:
+                g[khoa] = []
+            g[khoa].append(val)
     return g
 
 
@@ -75,8 +80,7 @@ def reduce_fn(values):
     return len(values), values
 
 
-# chay_job = JobTracker. docs truyen tu ngoai vao de app.py doc Mongo mot lan
-# roi loc nhieu lan, khong phai doc lai moi lan doi bo loc.
+# chay_job = JobTracker. docs truyen tu ngoai vao de app.py doc Mongo mot lan roi loc nhieu lan
 def chay_job(dk, docs=None, so_split=SO_SPLIT, log=False):
     if docs is None:
         docs = doc_input()
@@ -87,7 +91,7 @@ def chay_job(dk, docs=None, so_split=SO_SPLIT, log=False):
         pairs = map_task(sp, dk)
         map_out.append(pairs)
         if log:
-            print(f"Map task {i}: {len(sp):>6} record -> {len(pairs):>6} khop")
+            print(f"Map task {i}: {len(sp):>6} bản ghi -> {len(pairs):>6} khớp")
 
     grouped = shuffle(map_out)
     if not grouped:
@@ -99,6 +103,6 @@ if __name__ == "__main__":
     # Vi du: nam tren 60 tuoi, da mac benh
     dk = dict(DIEU_KIEN_RONG, tuoi=(60, 120), gioi=["Male"], nhan=1)
     tong, ket_qua = chay_job(dk, log=True)
-    print(f"\nTim thay {tong} benh nhan. 5 dong dau:")
+    print(f"\nTìm thấy {tong} bệnh nhân. 5 dòng đầu:")
     for d in ket_qua[:5]:
         print(" ", d)

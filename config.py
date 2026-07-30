@@ -1,13 +1,15 @@
+import sys
+
+# Cua so lenh tren Windows mac dinh khong in duoc tieng Viet co dau
+sys.stdout.reconfigure(encoding="utf-8")
+
 CSV_PATH = "data/diabetes_prediction_dataset.csv"
 
 MONGO_URI = "mongodb://localhost:27017/"
 DB_NAME = "diabetes"
 COLL_NAME = "patients"
 
-# job2.py ghi, app.py doc
-MODEL_PATH = "model.json"
-
-# nguon tung nguong: kien_truc.txt muc 10
+# nguon tung nguong: private/kien_truc.txt muc 2.4
 #   Tuoi     - ADA/CDC Diabetes Risk Test
 #   HbA1c    - ADA Standards of Care in Diabetes
 #   Glucose  - ADA Standards of Care in Diabetes (fasting plasma glucose)

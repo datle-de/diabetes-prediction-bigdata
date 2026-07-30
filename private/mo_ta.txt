@@ -1,32 +1,31 @@
 MÔ TẢ CÁC FILE CODE
 Đồ án: Hệ thống dự đoán nguy cơ tiểu đường
 
-File này giải thích nhanh từng file để code không cần chú thích dài dòng. Lý do và
-nguồn cho các quyết định nằm ở kien_truc.txt.
+File này giải thích nhanh từng file để code không cần chú thích dài dòng. Trong code
+chỉ giữ nhãn một dòng đánh dấu từng pha của Concept 1; mọi lý do và nguồn cho các
+quyết định nằm ở kien_truc.txt.
+
+Cài đặt môi trường và cách dùng: README.md ở thư mục gốc (file này nộp kèm source
+code cho GV, nên viết cho người ngoài đọc). Ở đây chỉ ghi phần nội bộ.
+
+pandas chỉ dùng ở app.py để trình bày bảng và biểu đồ, không dùng trong job1.py,
+job2.py (kien_truc.txt, phần Engine viết tay).
 
 
-CÀI ĐẶT MÔI TRƯỜNG
+BỐ CỤC THƯ MỤC
 -----------------------------------------------------------------------------
-Yêu cầu: Python 3.11+, MongoDB chạy ở localhost:27017.
+Thư mục gốc chỉ để những gì thật sự chạy khi demo và nộp kèm source: các file .py,
+eda.ipynb, requirements.txt, README.md, data/.
 
-  python -m venv .venv
-  .venv\Scripts\activate
-  pip install -r requirements.txt
-
-requirements.txt chỉ liệt kê thư viện dùng trực tiếp (pymongo, ipykernel,
-streamlit, pandas); phần còn lại cài kèm tự động. pandas chỉ dùng ở app.py để
-trình bày bảng và biểu đồ, không dùng trong job1.py, job2.py (kien_truc.txt,
-phần Engine viết tay).
-
-Thứ tự chạy: load_mongo.py -> job1.py -> job2.py -> streamlit run app.py. job3.py
-chạy độc lập lúc nào cũng được, chỉ cần MongoDB đã nạp dữ liệu. eda.ipynb mở trong
-VS Code, chọn kernel .venv, Restart & Run All.
+private/ chứa phần nội bộ, không mở ra khi vấn đáp: docs/ (tài liệu môn học),
+bao_cao/ (deliverable và script sinh ra chúng), kien_truc.txt, mo_ta.txt. Thư mục
+này đứng ngoài luồng chạy của hệ thống, xóa đi hệ thống vẫn chạy.
 
 
-THƯ MỤC bao_cao/
+THƯ MỤC private/bao_cao/
 -----------------------------------------------------------------------------
 Chứa deliverable nộp cho GV và script sinh ra chúng:
-  ve_hinh.py       vẽ 5 hình của Chương 3 ra bao_cao/hinh/ (matplotlib).
+  ve_hinh.py       vẽ 5 hình của Chương 3 ra private/bao_cao/hinh/ (matplotlib).
   tao_bao_cao.py   dựng file .docx theo bố cục GV yêu cầu, đến hết Chương 3.
   tao_slide.py     dựng file .pptx cho buổi báo cáo tiến độ.
 
@@ -70,11 +69,8 @@ Quyết định tiền xử lý và số liệu đầy đủ: kien_truc.txt ph�
 
 config.py
 -----------------------------------------------------------------------------
-Khai báo tập trung: đường dẫn CSV, kết nối MongoDB, ngưỡng phân nhóm, đường dẫn
-model. load_mongo.py, job1.py, job2.py cùng import từ đây.
-
-model.json: job2.py ghi sau khi train, app.py đọc lại để dự đoán. Hai bên chỉ giao
-tiếp qua file này.
+Khai báo tập trung: đường dẫn CSV, kết nối MongoDB, ngưỡng phân nhóm. load_mongo.py
+và ba job cùng import từ đây.
 
 
 load_mongo.py
@@ -122,46 +118,44 @@ cách cộng thẳng. Bộ số Job 1 đầy đủ:
 kien_truc.txt phần Dữ liệu.
 
 
-job2.py  (Job 2 - Dự đoán bằng Logistic Regression, train theo MapReduce)
+job2.py  (Job 2 - Dự đoán bằng K láng giềng gần nhất, theo mô hình MapReduce)
 -----------------------------------------------------------------------------
-Huấn luyện Logistic Regression bằng gradient descent viết theo luồng MapReduce của
-Concept 1. Ghi trọng số ra model.json cho app.py dùng lại. Lý do chọn Logistic,
-không PySpark/sklearn: kien_truc.txt phần Job 2 và Engine viết tay.
+Dự đoán cho một người bằng cách tìm K=5 bệnh nhân gần nhất trong dữ liệu rồi lấy
+nhãn chiếm đa số. Lý do chọn KNN và các mô hình đã loại: kien_truc.txt phần Job 2.
 
-Đặc trưng (13 chiều, thứ tự theo TEN_DAC_TRUNG):
-  - 4 đặc trưng số: chuẩn hóa mean/std, tính từ train, áp cho cả train và test.
-  - 2 biến nhị phân (hypertension, heart_disease): giữ nguyên 0/1.
-  - gender, smoking_history: one-hot, bỏ một nhóm tham chiếu (gender bỏ "Female",
-    smoking bỏ "No Info"), giống cách glm trong R mã hóa biến hạng mục, tránh đa
-    cộng tuyến với hệ số chặn b.
+Không có pha huấn luyện, nên chạy job2.py không sinh ra file mô hình nào; nó chạy
+phần đánh giá và in ma trận nhầm lẫn. Mỗi lần dự đoán là một job MapReduce đầy đủ
+chạy tại chỗ.
 
-Các pha MapReduce của một vòng gradient descent:
-  vector(doc)   mã hóa một bệnh nhân thành vector đặc trưng.
-  map_fn(mau)   mỗi record -> đóng góp gradient = (sigmoid(z) - y) * x.
-  map_task(sp)  một map task: map từng record rồi combine cộng cục bộ trong split.
-  reduce_fn()   cộng các đóng góp -> gradient tổng.
-  cập nhật w, b theo hướng ngược gradient.
+Đặc trưng (15 chiều, dùng cả 8 trường, một quy tắc: số thì chuẩn hóa, chữ thì
+one-hot, 0/1 giữ nguyên):
+  - 4 chỉ số số: chuẩn hóa mean/std tính từ train, để cùng thang trước khi đo
+    khoảng cách.
+  - gender (3 cột) và smoking_history (6 cột): one-hot, giữ đủ mọi nhóm.
+  - hypertension, heart_disease: đã là 0/1 nên giữ nguyên.
+  Vì sao các cột 0/1 không chuẩn hóa: kien_truc.txt phần Job 2.
 
-Mở rộng Lab 2 câu 8: câu 8 cho Reduce trả dự đoán bằng LinearRegression gọi thư
-viện; ở đây tự huấn luyện logistic bằng gradient descent lặp vì nhãn nhị phân. Mỗi
-vòng lặp là một job MapReduce đầy đủ: train chia SO_SPLIT=4 split, mỗi split là một
-map task tự cộng gradient cục bộ (combine), reduce cộng 4 kết quả cục bộ thành
-gradient toàn tập. Cộng theo split rồi cộng tiếp vẫn ra đúng gradient toàn tập vì
-phép cộng có tính kết hợp, và đó chính là lý do gradient descent song song hóa
-được, tức lý do bài toán này hợp với MapReduce.
+Các pha:
+  tach_train_test(docs)   xáo trộn tất định theo SEED rồi cắt 70-30.
+  thong_ke_chuan_hoa()    mean/std của tập đưa vào; lúc đánh giá chỉ đưa train vào.
+  vector(doc)             mã hóa một bệnh nhân thành vector 6 chiều.
+  khoang_cach(a, b)       khoảng cách Euclid giữa hai vector.
+  map_fn(mau, x)          mỗi record -> ("láng giềng", (khoảng cách, hồ sơ)).
+  combine(pairs)          giữ K cặp gần nhất, bỏ phần còn lại.
+  map_task(split, x)      một map task: map rồi combine. Không partition.
+  shuffle()               gom output các map task theo khóa.
+  reduce_fn(values)       chọn K gần nhất toàn tập -> (tỷ lệ mắc, danh sách láng giềng).
+  du_doan(x, splits)      driver cho một người, đóng vai JobTracker.
+  chuan_bi(docs)          chuẩn hóa, vector hóa, chia split. app.py gọi lại hàm này.
+  danh_gia()              confusion matrix + 4 độ đo trên mẫu lấy từ tập test.
 
-combine ở đây dùng lại chính reduce_fn: cả hai đều là phép cộng, và tổng cục bộ
-(vector d chiều, sai số) cùng dạng với đóng góp thô từ map nên cộng chung một cách.
+combine ở đây là chọn K nhỏ nhất, không phải phép cộng như Job 1. Nó không làm sai
+kết quả vì một bệnh nhân thuộc K gần nhất toàn tập thì trong split của nó cũng phải
+thuộc K gần nhất. Chứng minh và số liệu đối chiếu: kien_truc.txt phần Job 2.
 
-Dừng khi hội tụ, không đoán cứng số vòng: mỗi KIEM=25 vòng kiểm tra loss, loss giảm
-chưa tới TOL=1e-5 thì dừng. Dừng quanh vòng 1375, loss ~0.116.
-
-Không tái cân bằng dữ liệu lệch, dùng ngưỡng 0.5. Mốc ZeroR và bộ metric đánh giá:
-kien_truc.txt phần Đánh giá. Đánh giá train/test 80/20 tất định theo SEED=42. Kết quả và
-liên hệ với Job 1: kien_truc.txt phần Job 2.
-
-Train một lần khoảng vài phút (Python thuần, không numpy); app.py chỉ đọc model.json,
-không train lại khi demo.
+Đánh giá chấm trên SO_MAU_TEST=1000 hồ sơ lấy ngẫu nhiên từ tập test, không chấm hết
+28.843, vì mỗi hồ sơ phải quét toàn bộ tập train. Lý do đầy đủ và kết quả:
+kien_truc.txt phần Đánh giá. Chạy job2.py mất khoảng 2-3 phút.
 
 
 job3.py  (Job 3 - Tìm kiếm, lọc bệnh nhân theo mô hình MapReduce)
@@ -189,12 +183,12 @@ cách: kien_truc.txt phần Job 3.
 
 app.py  (Giao diện Streamlit - tầng phục vụ, 3 chức năng)
 -----------------------------------------------------------------------------
-Ba tab, mỗi tab một chức năng đề tài yêu cầu. Chạy: streamlit run app.py (cần
-MongoDB đang chạy và đã có model.json từ job2.py). Lý do chọn Streamlit:
-kien_truc.txt phần Kiến trúc.
+Ba tab, mỗi tab một chức năng đề tài yêu cầu. Chạy: streamlit run app.py (chỉ cần
+MongoDB đang chạy và đã nạp dữ liệu). Lý do chọn Streamlit: kien_truc.txt phần
+Kiến trúc.
 
 pandas ở đây chỉ trình bày: gói kết quả đã tính xong vào DataFrame để st.dataframe
-và st.bar_chart hiển thị. Phép tính vẫn ở job1.py, job2.py.
+và st.bar_chart hiển thị. Phép tính vẫn ở ba job.
 
 Tab Thống kê
   Gọi thẳng job1.chay_pipeline(), cache bằng st.cache_data. Mỗi chỉ số một bảng và
@@ -208,8 +202,10 @@ Tab Tìm kiếm - lọc
   cả Job 1 và Job 3.
 
 Tab Dự đoán
-  Mã hóa bằng chính hàm vector() của job2.py, mean/std đọc từ model.json (train và
-  dự đoán mã hóa y hệt nhau), tính p = sigmoid(w.x + b). Hiện xác suất, nhãn, và
-  bảng đóng góp từng yếu tố (w_j * x_j) sắp xếp giảm dần.
+  Gọi job2.chuan_bi() một lần (cache) rồi job2.du_doan() mỗi lần bấm nút. Hiện số
+  phiếu mắc trên K, nhãn dự đoán, và bảng K bệnh nhân gần nhất kèm chỉ số của họ -
+  chính là căn cứ dẫn tới nhãn đó.
 
-App và job2.py chỉ giao tiếp qua model.json.
+  Khác lúc đánh giá ở một điểm: app đưa cả 96.146 record vào chuan_bi(), không tách
+  train/test. Tách train/test là để đo chất lượng trên phần dữ liệu chưa thấy; khi
+  phục vụ thật thì dùng hết dữ liệu đang có.

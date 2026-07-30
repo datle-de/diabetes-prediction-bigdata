@@ -1,0 +1,305 @@
+KIẾN TRÚC VÀ QUYẾT ĐỊNH KỸ THUẬT - HỆ THỐNG DỰ ĐOÁN NGUY CƠ TIỂU ĐƯỜNG
+
+
+--------------------------------------------------------------------------
+1. KIẾN TRÚC BA TẦNG
+--------------------------------------------------------------------------
+
+  [Người dùng] --> Streamlit (3 chức năng) --> MongoDB (nguồn dữ liệu)
+                        ^                            |
+                        |                            v
+                     kết quả  <--  Concept 1: Map/Reduce viết tay (Python thuần)
+
+Lưu trữ: MongoDB, collection patients (96.146 document sau khử trùng lặp). Trong
+Concept 1 là nguồn dữ liệu InputFormat đọc lên; không gọi "DFS" vì vai trò đó là
+HDFS ở cụm thật. MongoDB do đề tài quy định.
+
+Xử lý: ba job MapReduce viết tay, mỗi job đúng dataflow Concept 1:
+  InputFormat -> map() -> partition/combine -> Region -> shuffle -> sort ->
+  reduce() -> OutputFormat
+
+Phục vụ: Streamlit ba chức năng.
+
+Ba job khớp 1:1 ba chức năng: Thống kê gọi Job 1, Tìm kiếm gọi Job 3, Dự đoán gọi
+Job 2. Không có module nào nằm ngoài khung Concept 1.
+
+
+--------------------------------------------------------------------------
+2. DỮ LIỆU
+--------------------------------------------------------------------------
+
+2.1 Tiền xử lý (bằng chứng ở eda.ipynb; không có ô trống)
+  - Trùng lặp: 3.854 dòng, loại, còn 96.146.
+  - age<1 (911 dòng): giữ. Giá trị rời rạc cách đều 0.08 (tháng/12) nên là tuổi hợp
+    lệ; cả 911 đều diabetes/hypertension/heart_disease = 0. Loại là chủ quan.
+  - bmi=27.32 lặp 25.495 dòng (25,5%): giữ, ghi là hạn chế. Trùng mean cột nên là
+    dữ liệu điền khuyết bằng mean, không phải đo thật. Nhóm này mắc 6,01% so với
+    9,35% còn lại, làm loãng bucket BMI 25-29.9 của Job 1. Không khôi phục được nên
+    không điền lại.
+  - HbA1c và glucose mỗi cột chỉ 18 giá trị phân biệt (age có 102): dấu hiệu dataset
+    tổng hợp. Ghi nhận, không dùng làm căn cứ loại dòng.
+  - No Info (35.816 dòng, 35,8%): giữ thành hạng mục riêng; loại đi mất quá nhiều.
+  - gender "Other" (18 dòng, prevalence 0%): giữ, không tự ý gộp vào nhóm khác.
+  - Chuẩn hóa mean/std bốn chỉ số số cho Job 2, tính từ tập train.
+
+MongoDB giữ giá trị thô. Chuẩn hóa nằm trong Job 2 chứ không ở bước nạp, để Thống kê
+và Tìm kiếm còn đọc được giá trị thật, và để mean/std chỉ tính từ train.
+
+2.2 Số liệu EDA (100.000 dòng thô, tái lập bằng eda.ipynb)
+Nhãn: 91,50% không / 8,50% mắc.
+  Tuổi (ADA/CDC 40/50/60)  <40=1.56 | 40-49=6.84 | 50-59=12.51 | >=60=19.68
+  HbA1c (ADA)              <5.7=0.00 | 5.7-6.4=8.00 | >=6.5=24.96
+  Glucose (ADA)            <100=0.00 | 100-125=0.00 | >=126=11.83
+  BMI (WHO)                <18.5=0.75 | 18.5-24.9=3.88 | 25-29.9=7.30 | >=30=17.99
+  Cao huyết áp             không=6.93 | có=27.90   (~4x)
+  Bệnh tim                 không=7.53 | có=32.14   (~4.3x)
+  Giới                     Nữ=7.62 | Nam=9.75
+  Hút thuốc                former=17.0 cao nhất | No Info=4.06 thấp nhất
+
+  age      min=0.08   max=80.00   mean=41.89    median=43.00   sd=22.52
+  bmi      min=10.01  max=95.69   mean=27.32    median=27.32   sd=6.64
+  HbA1c    min=3.50   max=9.00    mean=5.53     median=5.80    sd=1.07
+  glucose  min=80.00  max=300.00  mean=138.06   median=140.00  sd=40.71
+
+Bảng Job 1 (96.146 dòng đã khử trùng lặp, tái lập bằng job1.py):
+  Tuổi        <40=1.62 | 40-49=7.10 | 50-59=12.88 | >=60=20.51
+  HbA1c       <5.7=0.00 | 5.7-6.4=8.30 | >=6.5=25.76
+  Glucose     <100=0.00 | 100-125=0.00 | >=126=12.27
+  BMI         <18.5=0.75 | 18.5-24.9=3.89 | 25-29.9=7.93 | >=30=17.99
+  Cao huyết áp không=7.21 | có=27.96
+  Bệnh tim     không=7.82 | có=32.30
+  Giới         Nữ=7.92 | Nam=10.10
+  Hút thuốc    former=17.10 cao nhất | No Info=4.39 thấp nhất
+
+Job 1 cao hơn đều (8,50% -> 8,82%) vì trong 3.854 dòng bị khử, 3.836 (99,5%) không
+mắc. Hai bảng chạy trên hai tập khác nhau (100k thô và 96k đã khử trùng).
+
+2.3 Cấu trúc nhãn
+Toàn bộ 8.500 ca mắc đều thỏa đồng thời HbA1c>=5.7 và glucose>=126 (nhỏ nhất đúng
+5.7 và 126). Ngưỡng ADA trùng khít cấu trúc sinh nhãn: điều kiện cần. Nhưng chưa
+đủ: nhóm qua cả hai ngưỡng chiếm 45,61% dữ liệu mà chỉ 18,64% mắc, nên nhãn phải
+tổ hợp nhiều yếu tố chứ không do một ngưỡng. Quy tắc "HbA1c>=6.5 hoặc glucose>=126"
+chỉ đạt Acc 31.78 / Prec 11.08 / Rec 100 / F1 19.95 vì glucose>=126 phủ 71,86%.
+Đây là lý do Job 2 xét nhiều chỉ số cùng lúc thay vì cắt theo một ngưỡng.
+
+2.4 Ngưỡng phân nhóm và nguồn
+  HbA1c 5.7/6.5 và glucose 100/126: ADA Standards of Care. Glucose giả định đo lúc
+    đói (chỉ cách này khớp 100/126; OGTT 140/200, ngẫu nhiên 200), dataset không ghi
+    cách đo.
+  BMI 18.5/25/30: WHO. Có ngưỡng riêng cho châu Á (18.5/23/27.5); giữ chuẩn phổ quát
+    vì dataset không ghi gốc dân số.
+  Tuổi 40/50/60: ADA/CDC Diabetes Risk Test.
+
+
+--------------------------------------------------------------------------
+3. JOB 1 - THỐNG KÊ
+--------------------------------------------------------------------------
+Bảng tỷ lệ mắc theo nhóm chỉ số (số ở 2.2). Chạy trên toàn bộ 96.146 document.
+
+Pha: map mỗi record -> ((chỉ số, nhóm), (1, nhãn)) | combine gom cục bộ | partition
+27 khóa về SO_REDUCE=2 Region | shuffle, sort, reduce tính tổng và tỷ lệ.
+
+partition/combine: CÓ cả hai. 27 khóa nên chia Region cho nhiều reduce task mới có
+nghĩa. Combine gom được nhờ phép cộng có tính kết hợp, giảm shuffle 769.168 -> 108
+giá trị (7.122 lần). Kết quả không đổi theo số split/reduce: đã đối chiếu các cấu
+hình với cách cộng thẳng, đều khớp.
+
+Nền Ch3: Combiner và Partitioner là "user components (Optional)", "reducer can be
+combiner", partitioner mặc định key.hashCode()%n và cho tự override. partition() tự
+băm bằng tổng mã ký tự thay hash() vì hash() chuỗi đổi mỗi lần chạy, mất tái lập.
+
+
+--------------------------------------------------------------------------
+4. JOB 2 - DỰ ĐOÁN BẰNG K LÁNG GIỀNG GẦN NHẤT
+--------------------------------------------------------------------------
+Ý tưởng: người có bộ chỉ số giống nhau thì nguy cơ giống nhau. Dự đoán cho một người
+= tìm K=5 bệnh nhân gần nhất trong dữ liệu rồi lấy nhãn chiếm đa số. K=5 lấy theo
+Lab 4 (Tuần 10).
+
+Không có pha huấn luyện: mô hình chính là dữ liệu. Toàn bộ chi phí dồn vào lúc dự
+đoán (quét cả 67.303 record train, khoảng 146 ms mỗi lượt), và đó chính là lý do
+chức năng này cần MapReduce - việc phải chia nhỏ nằm ngay trong chức năng người dùng
+bấm, không phải ở một bước chuẩn bị chạy sẵn từ trước.
+
+Đặc trưng: dùng cả 8 trường, một quy tắc duy nhất - số thì chuẩn hóa, chữ thì one-hot,
+0/1 giữ nguyên. Ra vectơ 15 chiều.
+  - 4 chỉ số số (tuổi, BMI, HbA1c, đường huyết): chuẩn hóa mean/std từ train, để
+    bốn chỉ số cùng thang trước khi đo khoảng cách.
+  - giới tính (3 cột) và hút thuốc (6 cột): one-hot, giữ đủ mọi nhóm.
+  - cao huyết áp, bệnh tim: đã là 0/1 nên giữ nguyên.
+  - Các cột 0/1 KHÔNG chuẩn hóa. Nếu chuẩn hóa, chênh lệch giữa có và không thành
+    3,75 đơn vị (cao huyết áp) và 5,00 đơn vị (bệnh tim), vì hai biến này rất lệch -
+    chỉ 7,7% và 4,2% số người có bệnh. Như vậy chúng sẽ lấn át bốn chỉ số kia vốn chỉ
+    chênh 1 đơn vị cho mỗi độ lệch chuẩn. Để nguyên 0/1 thì chênh đúng 1 đơn vị.
+
+Không loại trường nào. Có cân nhắc bỏ giới tính và hút thuốc với lý do "khoảng cách số
+học giữa hai hạng mục không có nghĩa", nhưng lý do đó không đứng vững: one-hot rồi đo
+khoảng cách là cách làm hợp lệ, và bỏ chúng thì lại mâu thuẫn với việc vẫn giữ cao huyết
+áp và bệnh tim vốn cũng là 0/1. Dùng đủ 8 trường thì không có ngoại lệ nào phải giải
+thích. Bản chỉ 6 chiều cho số cao hơn (Rec 69.51 so với 64.63) nhưng kết quả không phải
+căn cứ chọn thiết kế.
+
+Khoảng cách: Euclid trên 6 chiều đó.
+
+Pha: map mỗi record train -> ("láng giềng", (khoảng cách, hồ sơ)) | combine giữ K
+cặp gần nhất trong từng map task | shuffle gom về một reduce task | reduce chọn K
+gần nhất trong số ứng viên rồi bỏ phiếu đa số.
+
+partition/combine: combine CÓ, partition KHÔNG. Cả job chỉ một khóa nên chia Region
+vô nghĩa. Combine ở đây là chọn K nhỏ nhất, KHÁC kiểu combine của Job 1 vốn là phép
+cộng - hai job trả lời cùng một câu hỏi của slide bằng hai loại phép gom khác nhau.
+
+Vì sao combine chọn K nhỏ nhất không làm sai kết quả: nếu một bệnh nhân thuộc K gần
+nhất của toàn tập thì trong split của chính nó, nó cũng phải thuộc K gần nhất - vì
+toàn tập có nhiều nhất K-1 người gần hơn nó, nên trong split cũng nhiều nhất K-1.
+Đã đối chiếu 30 hồ sơ x 5 cấu hình split (1, 3, 4, 7, 16) = 150 lượt với cách quét
+thẳng toàn tập không chia split: 0 lượt lệch.
+
+Combine giảm được bao nhiêu: mỗi map task phát 16.826 cặp, combine còn 5. Cả job
+chuyển 20 giá trị qua shuffle thay vì 67.303, giảm 3.365 lần.
+
+Các mô hình đã cân và loại:
+  - Hồi quy tuyến tính (lm ở Ch6, LinearRegression ở Lab 2 câu 8): cho ra số liên
+    tục ngoài [0,1], không hợp nhãn nhị phân. Trong Lab 4 cô cũng dùng nó để dự đoán
+    giá nhà chứ không dùng để phân loại.
+  - Hồi quy logistic: không được dạy ở chương hay lab nào; huấn luyện phải tự cài
+    gradient descent, kéo theo tốc độ học và điều kiện dừng phải tự bảo vệ. Đã cài
+    thử và đo trên đúng tập test này, kết quả ngang KNN (chênh recall đúng 1 bệnh
+    nhân trong 82 ca mắc) nên không có lý do gánh thêm phần đó.
+  - Random Forest (Ch6, Lab 4): hộp đen, không chỉ ra được căn cứ của một dự đoán;
+    bản R phải gọi thư viện, không có kiểu huấn luyện chia nhỏ theo MapReduce.
+  - Cộng trung bình prevalence nhiều chỉ số: không có cơ sở xác suất.
+  - Deep Learning: chỉ được nhắc tên ở Ch1, quá mức cho nhãn nhị phân.
+
+
+--------------------------------------------------------------------------
+5. JOB 3 - TÌM KIẾM, LỌC
+--------------------------------------------------------------------------
+Lọc bệnh nhân theo điều kiện trên từng chỉ số. Bám Lab 2 câu 7 (lọc record theo cột,
+Age>=30), khác ở reduce trả cả danh sách chứ không chỉ đếm.
+Pha: map giữ record thỏa | shuffle gom theo khóa | reduce -> (số khớp, danh sách).
+
+partition/combine: KHÔNG cả hai. Một khóa nên partition vô nghĩa; reduce cần chính
+danh sách record nên gom cục bộ không bớt được gì qua shuffle.
+
+Viết tay thay vì find() vì find() giấu pha map vào engine Mongo, mà mục tiêu là thể
+hiện Concept 1; đây cũng là chức năng gần Lab 2 câu 7 nhất. Kết quả khớp find() trên
+mọi bộ lọc, tốc độ tương đương vì dữ liệu đã trong RAM.
+
+Ba job, ba quyết định khác nhau về partition và combine:
+  Job 1  combine CÓ (phép cộng)       partition CÓ    (27 khóa)
+  Job 2  combine CÓ (chọn K nhỏ nhất) partition KHÔNG (1 khóa)
+  Job 3  combine KHÔNG                partition KHÔNG (1 khóa)
+
+
+--------------------------------------------------------------------------
+6. ĐÁNH GIÁ
+--------------------------------------------------------------------------
+Tách train/test 70-30 theo Lab 4, tất định theo SEED=42: train 67.303, test 28.843.
+mean/std chỉ tính từ train để không rò rỉ tập test.
+
+Chấm trên 1.000 hồ sơ lấy ngẫu nhiên từ tập test, trong đó có 82 ca mắc. Lý do không
+chấm hết 28.843: KNN không có mô hình dựng sẵn, mỗi hồ sơ là một job MapReduce quét
+toàn bộ tập train nên mất khoảng 146 ms; chấm hết sẽ mất khoảng 70 phút. Đây là
+nhược điểm của phương pháp, ghi rõ chứ không giấu.
+
+Confusion matrix, Accuracy, Precision, Recall, F1, kèm mốc ZeroR (đoán tất cả không
+mắc). Dữ liệu lệch 91,5/8,5 nên accuracy đơn lẻ đánh lừa: chỉ cần đoán ai cũng khỏe
+đã được hơn 91%. Nguồn: Ch6 và Lab 4 dạy train/test + confusion matrix + accuracy;
+Precision/Recall/F1 là phần nhóm thêm vì dữ liệu lệch.
+
+Kết quả (tái lập bằng job2.py):
+                  dự đoán MẮC   dự đoán KHÔNG
+    thực MẮC        TP=53          FN=29
+    thực KHÔNG      FP=5           TN=913
+
+  ZeroR    accuracy 91.80%, recall nhóm mắc = 0
+  KNN k=5  Acc 96.60 / Prec 91.38 / Rec 64.63 / F1 75.71
+
+Đọc kết quả: hơn ZeroR 4,8 điểm accuracy, nhưng điểm ăn tiền là ZeroR có recall 0 còn
+KNN bắt được 64,63% ca bệnh. Precision 91,38% nghĩa là báo động nhầm ít. Recall 64,63%
+nghĩa là còn bỏ sót hơn một phần ba ca bệnh - trong y tế đây mới là con số đáng lo, vì
+bỏ sót nguy hiểm hơn báo động nhầm.
+
+Mỗi dự đoán tự kiểm chứng được: hệ thống chỉ ra đúng 5 bệnh nhân kèm chỉ số của họ.
+
+
+--------------------------------------------------------------------------
+7. ƯU VÀ NHƯỢC ĐIỂM CỦA PHƯƠNG PHÁP
+--------------------------------------------------------------------------
+Ưu điểm
+  - Mỗi pha của Concept 1 là một hàm riêng trong code, đọc file là thấy luồng phân
+    bố dữ liệu, không có pha nào bị thư viện giấu đi.
+  - Ba job cho ba câu trả lời khác nhau về partition/combine, và hai kiểu combine
+    khác nhau (phép cộng, chọn K nhỏ nhất).
+  - Combine giảm khối lượng qua shuffle rất mạnh và đo được: 7.122 lần ở Job 1,
+    3.365 lần ở Job 2.
+  - Kết quả dự đoán giải thích được: chỉ ra đúng 5 bệnh nhân dẫn tới kết luận, kèm
+    chỉ số của họ.
+  - Không có siêu tham số phải dò: chỉ một tham số K, lấy theo Lab 4.
+
+Nhược điểm
+  - Chạy trên một máy: mô phỏng đúng luồng phân bố nhưng các map task chạy tuần tự,
+    không đo được lợi ích thời gian thật của song song hóa.
+  - Job 2 dồn toàn bộ chi phí sang lúc dự đoán nên phải chấm điểm trên mẫu 1.000 hồ
+    sơ thay vì cả tập test.
+  - Job 3 quét toàn tập, không dùng index của MongoDB nên không co giãn bằng find()
+    khi dữ liệu lớn hơn nhiều.
+  - Recall 64,63%: còn bỏ sót hơn một phần ba ca bệnh.
+  - Dataset là dữ liệu tổng hợp (HbA1c và đường huyết chỉ 18 giá trị phân biệt,
+    25,5% số dòng có bmi = 27.32 là giá trị điền khuyết), nên kết quả không suy ra
+    được cho dân số thật.
+
+Hướng mở rộng
+  - Viết lại cùng logic bằng PySpark (Lab 3) và so sánh khi dữ liệu lớn hơn.
+  - Chạy trên cụm nhiều máy để các map task thật sự song song.
+  - Thử các giá trị K khác và cách đo khoảng cách khác.
+
+
+--------------------------------------------------------------------------
+8. ENGINE VIẾT TAY
+--------------------------------------------------------------------------
+Core không dùng PySpark/sklearn/pandas. Viết tay để lộ rõ từng pha
+split-map-shuffle-reduce của Concept 1; spark.sql, pandas.groupby, numpy vectorize
+đều giấu các pha thành hộp đen. pandas chỉ ở app.py để trình bày bảng và biểu đồ;
+sklearn không dùng ở đâu.
+
+MapReduce (Lab 2, Tuần 05-06): tự viết Map()/Reduce() Python đọc CSV đếm theo cột.
+PySpark (Lab 3, Tuần 07-08): SparkSession + SparkSQL qua createTempView, không RDD.
+RDD có ở Ch5 lý thuyết nhưng Lab 3 dùng DataFrame/SparkSQL; kể cả RDD, shuffle thật
+vẫn nằm trong runtime Spark, còn shuffle() trong ba job là hàm tự viết.
+
+
+--------------------------------------------------------------------------
+9. NGUỒN
+--------------------------------------------------------------------------
+Concept 1 / MapReduce  Ch4 (Concept 1, slide "Exer for concept 1"), Ch2 (JobTracker/
+                       TaskTracker), Ch3 (word count, Combiner/Partitioner), Lab 2
+                       câu 7, Dean & Ghemawat 2004.
+KNN                    Ch6 và Lab 4 (Tuần 10), k=5.
+Đánh giá               Ch6 (R), Lab 4 (Tuần 10): train/test 70-30, confusion matrix,
+                       accuracy.
+Ngưỡng lâm sàng        ADA (HbA1c, glucose), WHO (BMI), ADA/CDC (tuổi) - mục 2.4.
+Dataset                Kaggle, Mohammed Mustafa.
+
+Không dùng: sklearn (hộp đen); ma trận tương quan (thiên về feature selection, bảng
+prevalence Job 1 đã cho biết chỉ số nào phân tách được nhóm mắc); Sequence/Class
+diagram (chỉ đề nhắn tin, giao hàng cần).
+
+
+--------------------------------------------------------------------------
+10. PHÂN GIAI ĐOẠN (Ch3.2)
+--------------------------------------------------------------------------
+Giai đoạn là vòng đời hệ thống, khác các pha nội bộ split-map-shuffle-reduce.
+  GĐ1  Tổ chức, phân bố dữ liệu    CSV -> khử trùng lặp -> MongoDB
+  GĐ2  MapReduce thống kê (Job 1)  -> bảng tỷ lệ mắc theo nhóm chỉ số
+  GĐ3  MapReduce dự đoán (Job 2)   tách train/test -> chuẩn hóa từ train -> K láng
+                                   giềng gần nhất -> nhãn kèm căn cứ
+  GĐ4  Phục vụ                     Streamlit 3 chức năng (Job 3 chạy tại chỗ theo
+                                   bộ lọc người dùng)
+
+Ba job tách riêng vì reduce khác nghĩa: Job 1 đếm và tính tỷ lệ, Job 2 chọn K gần
+nhất rồi bỏ phiếu, Job 3 gộp danh sách.
+
+Khi đánh giá thì tách train/test để có phần dữ liệu mô hình chưa thấy. Khi phục vụ
+trong app thì dùng cả 96.146 record, vì đó là toàn bộ dữ liệu hệ thống đang có.

@@ -9,18 +9,18 @@ SO_SPLIT = 4    # so map task (M1..M4 trong so do Concept 1)
 SO_REDUCE = 2   # so reduce task (R1, R2) -> moi map task ghi ra 2 region
 
 BUCKETS = {
-    "Tuoi":         ["<40", "40-49", "50-59", ">=60"],
+    "Tuổi":         ["<40", "40-49", "50-59", ">=60"],
     "HbA1c":        ["<5.7", "5.7-6.4", ">=6.5"],
-    "Glucose":      ["<100", "100-125", ">=126"],
+    "Đường huyết":  ["<100", "100-125", ">=126"],
     "BMI":          ["<18.5", "18.5-24.9", "25-29.9", ">=30"],
-    "Cao huyet ap": ["khong", "co"],
-    "Benh tim":     ["khong", "co"],
-    "Gioi tinh":    ["Female", "Male", "Other"],
-    "Hut thuoc":    ["No Info", "current", "ever", "former", "never", "not current"],
+    "Cao huyết áp": ["Không", "Có"],
+    "Bệnh tim":     ["Không", "Có"],
+    "Giới tính":    ["Female", "Male", "Other"],
+    "Hút thuốc":    ["No Info", "current", "ever", "former", "never", "not current"],
 }
 
 
-# len(nguong) phai bang len(nhan) - 1 (vd 3 nguong tuoi -> 4 nhom tuoi)
+# len(nguong) = len(nhan) - 1 (vd 3 nguong tuoi -> 4 nhom tuoi)
 def nhom(gia_tri, nguong, nhan):
     for t, n in zip(nguong, nhan):
         if gia_tri < t:
@@ -36,52 +36,65 @@ def doc_input():
     return docs
 
 
-# split
+# split: cat du lieu thanh so_split phan deu nhau
 def chia_splits(items, so_split):
     n = len(items)
-    return [items[i * n // so_split:(i + 1) * n // so_split] for i in range(so_split)]
+    splits = [] 
+    for i in range(so_split):
+        dau = i * n // so_split
+        cuoi = (i + 1) * n // so_split
+        splits.append(items[dau:cuoi])
+    return splits
 
 
-# map: moi record -> cac cap ((chi_so, nhom), (dem, nhan))
+# map: mot record -> danh sach 8 cap ((chi so, nhom), (dem, nhan))
 def map_fn(doc):
     y = doc["diabetes"]
-    yield ("Tuoi", nhom(doc["age"], NGUONG_TUOI, BUCKETS["Tuoi"])), (1, y)
-    yield ("HbA1c", nhom(doc["HbA1c_level"], NGUONG_HBA1C, BUCKETS["HbA1c"])), (1, y)
-    yield ("Glucose", nhom(doc["blood_glucose_level"], NGUONG_GLUCOSE, BUCKETS["Glucose"])), (1, y)
-    yield ("BMI", nhom(doc["bmi"], NGUONG_BMI, BUCKETS["BMI"])), (1, y)
-    yield ("Cao huyet ap", "co" if doc["hypertension"] else "khong"), (1, y)
-    yield ("Benh tim", "co" if doc["heart_disease"] else "khong"), (1, y)
-    yield ("Gioi tinh", doc["gender"]), (1, y)
-    yield ("Hut thuoc", doc["smoking_history"]), (1, y)
+    return [
+        (("Tuổi", nhom(doc["age"], NGUONG_TUOI, BUCKETS["Tuổi"])), (1, y)),
+        (("HbA1c", nhom(doc["HbA1c_level"], NGUONG_HBA1C, BUCKETS["HbA1c"])), (1, y)),
+        (("Đường huyết", nhom(doc["blood_glucose_level"], NGUONG_GLUCOSE,
+                              BUCKETS["Đường huyết"])), (1, y)),
+        (("BMI", nhom(doc["bmi"], NGUONG_BMI, BUCKETS["BMI"])), (1, y)),
+        (("Cao huyết áp", "Có" if doc["hypertension"] else "Không"), (1, y)),
+        (("Bệnh tim", "Có" if doc["heart_disease"] else "Không"), (1, y)),
+        (("Giới tính", doc["gender"]), (1, y)),
+        (("Hút thuốc", doc["smoking_history"]), (1, y)),
+    ]
 
 
-# combine: gom cuc bo ngay trong map task, (dem, nhan) -> (tong dem, tong mac).
-# Gom truoc duoc vi phep cong co tinh ket hop: cong cuc bo roi cong tiep o reduce
-# van ra dung mot ket qua. Dau ra combine cung dang voi dau ra map nen reduce_fn
-# dung lai nguyen ven, khong can sua.
+# combine: gom cuc bo ngay trong map task, (dem, nhan) -> (tong dem, tong mac)
 def combine(pairs):
     g = {}
-    for khoa, (dem, y) in pairs:
-        n, mac = g.get(khoa, (0, 0))
+    for khoa, val in pairs:
+        dem, y = val
+        if khoa not in g:
+            g[khoa] = (0, 0)
+        n, mac = g[khoa]
         g[khoa] = (n + dem, mac + y)
     return list(g.items())
 
 
-# partition: khoa nay ve reduce task nao. Cung mot khoa luon ve cung mot reducer,
-# neu khong thi moi reducer chi thay mot phan va tinh ty le mac sai.
-# Tu bam thay vi hash() san co: hash() cua chuoi doi theo tung lan chay Python
-# (PYTHONHASHSEED ngau nhien) -> khong tai lap duoc ket qua.
+# partition: khoa nay ve reduce task nao (cung khoa luon ve cung mot reducer).
+# khoa la cap (chi so, nhom), noi hai phan lai roi cong ma ky tu de bam.
 def partition(khoa, so_reduce):
-    return sum(ord(c) for c in str(khoa)) % so_reduce
+    chi_so, ten_nhom = khoa
+    return sum(ord(c) for c in chi_so + ten_nhom) % so_reduce
 
 
-# mot map task: map() -> RAM -> combine() -> partition() -> Region1..RegionR
+# mot map task: map() -> combine() -> partition() -> Region1..RegionR
 def map_task(split, so_reduce):
-    pairs = [kv for doc in split for kv in map_fn(doc)]
+    pairs = []
+    for doc in split:
+        pairs += map_fn(doc)
     gom = combine(pairs)
-    regions = [[] for _ in range(so_reduce)]
+
+    regions = []
+    for r in range(so_reduce):
+        regions.append([])
     for khoa, val in gom:
-        regions[partition(khoa, so_reduce)].append((khoa, val))
+        r = partition(khoa, so_reduce)
+        regions[r].append((khoa, val))
     return regions, len(pairs)
 
 
@@ -90,20 +103,28 @@ def shuffle(cac_map_out, r):
     g = {}
     for regions in cac_map_out:
         for khoa, val in regions[r]:
-            g.setdefault(khoa, []).append(val)
+            if khoa not in g:
+                g[khoa] = []
+            g[khoa].append(val)
     return g
 
 
 # reduce: mot khoa -> (tong so, so mac, ty le mac %)
 def reduce_fn(values):
-    n = sum(c for c, _ in values)
-    mac = sum(y for _, y in values)
+    n = 0
+    mac = 0
+    for dem, y in values:
+        n += dem
+        mac += y
     return n, mac, 100.0 * mac / n
 
 
 # mot reduce task: read -> sort -> reduce()
 def reduce_task(grouped):
-    return {khoa: reduce_fn(grouped[khoa]) for khoa in sorted(grouped)}
+    ket_qua = {}
+    for khoa in sorted(grouped):
+        ket_qua[khoa] = reduce_fn(grouped[khoa])
+    return ket_qua
 
 
 # OutputFormat
@@ -114,11 +135,11 @@ def in_ket_qua(ket_qua):
             r = ket_qua.get((chi_so, ten_nhom))
             if r:
                 n, mac, ty_le = r
-                print(f"  {ten_nhom:<12}: n={n:>6}  mac={mac:>5}  ty le mac={ty_le:>6.2f}%")
+                print(f"  {ten_nhom:<12}: n={n:>6}  mắc={mac:>5}  tỷ lệ mắc={ty_le:>6.2f}%")
         print()
 
 
-# Toan bo luong MapReduce, tach rieng de app.py dung lai (log=False cho khoi in)
+# Toan bo luong MapReduce, tach rieng de app.py dung lai
 def chay_pipeline(docs, so_split=SO_SPLIT, so_reduce=SO_REDUCE, log=False):
     splits = chia_splits(docs, so_split)
 
@@ -128,13 +149,13 @@ def chay_pipeline(docs, so_split=SO_SPLIT, so_reduce=SO_REDUCE, log=False):
         map_out.append(regions)
         if log:
             con = sum(len(r) for r in regions)
-            print(f"Map task {i}: {len(sp):>6} record -> {so_cap:>6} cap -> combine con {con:>3} cap")
+            print(f"Map task {i}: {len(sp):>6} bản ghi -> {so_cap:>6} cặp -> combine còn {con:>3} cặp")
 
     ket_qua = {}
     for r in range(so_reduce):
         grouped = shuffle(map_out, r)
         if log:
-            print(f"Reduce task {r + 1}: doc Region {r + 1} cua {len(map_out)} map task -> {len(grouped)} khoa")
+            print(f"Reduce task {r + 1}: đọc Region {r + 1} của {len(map_out)} map task -> {len(grouped)} khóa")
         ket_qua.update(reduce_task(grouped))
     return ket_qua
 

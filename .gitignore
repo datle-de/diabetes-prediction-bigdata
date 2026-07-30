@@ -1,8 +1,7 @@
 .venv/
 __pycache__/
 *.pyc
-bao_cao/
-docs/
-CLAUDE.md
 .vscode/
-model.json
+private/CLAUDE.md
+private/docs/
+private/bao_cao/
