@@ -1,67 +1,93 @@
 import pandas as pd
 import streamlit as st
+from pymongo import MongoClient
 
 import job1
 import job2
-import job3
+from config import MONGO_URI, DB_NAME, COLL_NAME, COLL_THONG_KE
 
 GIOI_FULL = ["Female", "Male", "Other"]
 HUT_FULL = ["No Info", "current", "ever", "former", "never", "not current"]
 
+# ten dieu kien tren giao dien -> ten truong trong MongoDB
+KHOANG = {
+    "tuoi": "age",
+    "bmi": "bmi",
+    "hba1c": "HbA1c_level",
+    "glucose": "blood_glucose_level",
+}
+
 st.set_page_config(page_title="Dự đoán nguy cơ tiểu đường", layout="wide")
 
 
-# Doc Mongo mot lan, dung chung cho ca ba job
+@st.cache_resource
+def ket_noi():
+    return MongoClient(MONGO_URI)[DB_NAME]
+
+
+@st.cache_data
+def doc_thong_ke():
+    return list(ket_noi()[COLL_THONG_KE].find({}, {"_id": 0}).sort("thu_tu", 1))
+
+
 @st.cache_data
 def doc_patients():
-    return job1.doc_input()
+    return job2.doc_input()
 
 
-# cache de khong chay lai Job 1 moi lan doi tab
 @st.cache_data
-def thong_ke_job1():
-    return job1.chay_pipeline(doc_patients())
-
-
-# chuan hoa va chia split mot lan cho Job 2. Khac luc danh gia o cho day dung
-# toan bo du lieu, khong tach train/test: phuc vu thi dung het du lieu dang co
-@st.cache_data
-def chuan_bi_job2():
+def chuan_bi_du_doan():
     return job2.chuan_bi(doc_patients())
+
+
+# gioi han va sap xep cac dieu kien tren giao dien thanh mot truy van MongoDB
+def tao_truy_van(gioi, hut, nhan, tuoi, bmi, hba1c, glucose, cao_ha, benh_tim):
+    khoang = {"tuoi": tuoi, "bmi": bmi, "hba1c": hba1c, "glucose": glucose}
+    q = {}
+    for ten, truong in KHOANG.items():
+        dau, cuoi = khoang[ten]
+        q[truong] = {"$gte": dau, "$lte": cuoi}
+    if gioi:
+        q["gender"] = {"$in": gioi}
+    if hut:
+        q["smoking_history"] = {"$in": hut}
+    for truong, gia_tri in (("diabetes", nhan), ("hypertension", cao_ha),
+                            ("heart_disease", benh_tim)):
+        if gia_tri is not None:
+            q[truong] = gia_tri
+    return q
 
 
 def tab_thong_ke():
     st.header("Thống kê tỷ lệ mắc theo từng chỉ số")
-    st.caption("Tính bằng Job 1: map phát ra (chỉ số, nhóm) cho mỗi bản ghi, combine gom "
-               "cục bộ trong từng map task, partition chia khóa về các reduce task, "
-               "reduce tính tỷ lệ mắc.")
-    ket_qua = thong_ke_job1()
+    st.caption("Kết quả của job MapReduce thống kê: map phát ra cặp (chỉ số, nhóm) cho "
+               "từng bệnh nhân, reduce cộng dồn thành số người và số ca mắc của mỗi nhóm. "
+               "Job chạy theo lô bằng lệnh python job1.py và ghi kết quả vào MongoDB.")
 
-    for chi_so, cac_nhom in job1.BUCKETS.items():
-        bang = []
-        for ten_nhom in cac_nhom:
-            r = ket_qua.get((chi_so, ten_nhom))
-            if not r:
-                continue
-            n, mac, ty_le = r
-            bang.append({
-                "Nhóm": ten_nhom,
-                "Số người": n,
-                "Số mắc": mac,
-                "Tỷ lệ mắc (%)": round(ty_le, 2),
-            })
+    dong = doc_thong_ke()
+    if not dong:
+        st.warning("Chưa có kết quả thống kê. Chạy lệnh: python job1.py")
+        return
+
+    for chi_so in job1.BUCKETS:
+        bang = [{"Nhóm": d["nhom"], "Số người": d["so_nguoi"], "Số mắc": d["so_mac"],
+                 "Tỷ lệ mắc (%)": round(d["ty_le"], 2)}
+                for d in dong if d["chi_so"] == chi_so]
+        if not bang:
+            continue
         df = pd.DataFrame(bang)
         st.subheader(chi_so)
         col1, col2 = st.columns(2)
         col1.dataframe(df, hide_index=True)
-        col2.bar_chart(df.set_index("Nhóm")["Tỷ lệ mắc (%)"])
+        # sort=False de cot giu dung thu tu nhom, khong bi sap theo chu cai
+        col2.bar_chart(df.set_index("Nhóm")["Tỷ lệ mắc (%)"], sort=False)
 
 
 def tab_tim_kiem():
     st.header("Tìm kiếm, lọc bệnh nhân theo từng chỉ số")
-    st.caption("Lọc bằng Job 3: map giữ lại bản ghi thỏa điều kiện, reduce gộp thành "
-               "danh sách kèm số lượng. Cột Chẩn đoán là nhãn có sẵn trong dữ liệu, "
-               "khác với tab Dự đoán là suy luận cho một người mới.")
+    st.caption("Tra cứu trực tiếp trên MongoDB: các ô bên dưới được ghép thành một truy "
+               "vấn, các trường dùng để lọc đều đã đánh index. Cột Chẩn đoán là nhãn có "
+               "sẵn trong dữ liệu, khác với tab Dự đoán là suy luận cho một người mới.")
 
     c1, c2, c3 = st.columns(3)
     gioi = c1.multiselect("Giới tính", GIOI_FULL)
@@ -76,27 +102,28 @@ def tab_tim_kiem():
     cao_ha = c3.selectbox("Cao huyết áp", ["Tất cả", "Có", "Không"])
     benh_tim = c3.selectbox("Bệnh tim", ["Tất cả", "Có", "Không"])
 
-    dk = dict(
-        job3.DIEU_KIEN_RONG,
-        tuoi=tuoi, bmi=bmi, hba1c=hba1c, glucose=glucose,
-        gioi=gioi, hut=hut,
-        nhan=None if nhan == "Tất cả" else (1 if nhan.startswith("Mắc") else 0),
-        cao_ha=None if cao_ha == "Tất cả" else (1 if cao_ha == "Có" else 0),
-        benh_tim=None if benh_tim == "Tất cả" else (1 if benh_tim == "Có" else 0),
+    q = tao_truy_van(
+        gioi, hut,
+        None if nhan == "Tất cả" else (1 if nhan.startswith("Mắc") else 0),
+        tuoi, bmi, hba1c, glucose,
+        None if cao_ha == "Tất cả" else (1 if cao_ha == "Có" else 0),
+        None if benh_tim == "Tất cả" else (1 if benh_tim == "Có" else 0),
     )
 
-    tong, ket_qua = job3.chay_job(dk, doc_patients())
+    coll = ket_noi()[COLL_NAME]
+    tong = coll.count_documents(q)
+    ket_qua = list(coll.find(q, {"_id": 0}).limit(200))
     st.write(f"Tìm thấy {tong} bệnh nhân. Hiển thị tối đa 200 dòng đầu.")
     if ket_qua:
-        st.dataframe(pd.DataFrame(ket_qua[:200]), hide_index=True)
+        st.dataframe(pd.DataFrame(ket_qua), hide_index=True)
 
 
 def tab_du_doan():
     st.header("Dự đoán nguy cơ tiểu đường cho một người")
-    st.caption(f"Dự đoán bằng Job 2: map tính khoảng cách từ người này tới từng bệnh "
-               f"nhân trong dữ liệu, combine giữ {job2.K} người gần nhất trong mỗi map "
-               f"task, reduce chọn {job2.K} gần nhất toàn tập rồi lấy nhãn chiếm đa số.")
-    splits, mean, std = chuan_bi_job2()
+    st.caption(f"Mỗi lần bấm nút là một lần chạy job MapReduce: map tính khoảng cách từ "
+               f"người này tới từng bệnh nhân trong dữ liệu, reduce chọn {job2.K} người "
+               f"gần nhất rồi lấy nhãn chiếm đa số.")
+    mau, mean, std = chuan_bi_du_doan()
 
     c1, c2 = st.columns(2)
     gioi = c1.selectbox("Giới tính", GIOI_FULL)
@@ -121,7 +148,7 @@ def tab_du_doan():
             "heart_disease": 1 if benh_tim else 0,
         }
         # dung chinh ham vector() cua job2.py -> ma hoa y het luc danh gia
-        p, lang_gieng = job2.du_doan(job2.vector(doc, mean, std), splits)
+        p, lang_gieng = job2.du_doan(job2.vector(doc, mean, std), mau)
         nhan = "MẮC" if p >= job2.NGUONG else "KHÔNG MẮC"
 
         so_mac = round(p * job2.K)

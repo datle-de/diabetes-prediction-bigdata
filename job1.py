@@ -1,12 +1,9 @@
 from pymongo import MongoClient
 
 from config import (
-    MONGO_URI, DB_NAME, COLL_NAME,
+    MONGO_URI, DB_NAME, COLL_NAME, COLL_THONG_KE,
     NGUONG_TUOI, NGUONG_HBA1C, NGUONG_GLUCOSE, NGUONG_BMI,
 )
-
-SO_SPLIT = 4    # so map task (M1..M4 trong so do Concept 1)
-SO_REDUCE = 2   # so reduce task (R1, R2) -> moi map task ghi ra 2 region
 
 BUCKETS = {
     "Tuổi":         ["<40", "40-49", "50-59", ">=60"],
@@ -28,7 +25,7 @@ def nhom(gia_tri, nguong, nhan):
     return nhan[-1]
 
 
-# InputFormat
+# InputFormat: doc toan bo benh nhan tu MongoDB
 def doc_input():
     client = MongoClient(MONGO_URI)
     docs = list(client[DB_NAME][COLL_NAME].find({}, {"_id": 0}))
@@ -36,18 +33,7 @@ def doc_input():
     return docs
 
 
-# split: cat du lieu thanh so_split phan deu nhau
-def chia_splits(items, so_split):
-    n = len(items)
-    splits = [] 
-    for i in range(so_split):
-        dau = i * n // so_split
-        cuoi = (i + 1) * n // so_split
-        splits.append(items[dau:cuoi])
-    return splits
-
-
-# map: mot record -> danh sach 8 cap ((chi so, nhom), (dem, nhan))
+# map: mot benh nhan -> 8 cap ((chi so, nhom), (dem, nhan))
 def map_fn(doc):
     y = doc["diabetes"]
     return [
@@ -63,71 +49,40 @@ def map_fn(doc):
     ]
 
 
-# combine: gom cuc bo ngay trong map task, (dem, nhan) -> (tong dem, tong mac)
-def combine(pairs):
+# gom cac cap sinh ra tu map lai theo khoa, moi khoa mot danh sach gia tri
+def gom_theo_khoa(cac_cap):
     g = {}
-    for khoa, val in pairs:
-        dem, y = val
-        if khoa not in g:
-            g[khoa] = (0, 0)
-        n, mac = g[khoa]
-        g[khoa] = (n + dem, mac + y)
-    return list(g.items())
-
-
-# partition: khoa nay ve reduce task nao (cung khoa luon ve cung mot reducer).
-# khoa la cap (chi so, nhom), noi hai phan lai roi cong ma ky tu de bam.
-def partition(khoa, so_reduce):
-    chi_so, ten_nhom = khoa
-    return sum(ord(c) for c in chi_so + ten_nhom) % so_reduce
-
-
-# mot map task: map() -> combine() -> partition() -> Region1..RegionR
-def map_task(split, so_reduce):
-    pairs = []
-    for doc in split:
-        pairs += map_fn(doc)
-    gom = combine(pairs)
-
-    regions = []
-    for r in range(so_reduce):
-        regions.append([])
-    for khoa, val in gom:
-        r = partition(khoa, so_reduce)
-        regions[r].append((khoa, val))
-    return regions, len(pairs)
-
-
-# shuffle: reduce task r doc Region r cua tat ca map task, gom theo khoa
-def shuffle(cac_map_out, r):
-    g = {}
-    for regions in cac_map_out:
-        for khoa, val in regions[r]:
-            if khoa not in g:
-                g[khoa] = []
-            g[khoa].append(val)
+    for khoa, gia_tri in cac_cap:
+        g.setdefault(khoa, []).append(gia_tri)
     return g
 
 
-# reduce: mot khoa -> (tong so, so mac, ty le mac %)
+# reduce: mot khoa -> (tong so nguoi, so ca mac, ty le mac %)
 def reduce_fn(values):
-    n = 0
-    mac = 0
-    for dem, y in values:
-        n += dem
-        mac += y
+    n = sum(dem for dem, _ in values)
+    mac = sum(y for _, y in values)
     return n, mac, 100.0 * mac / n
 
 
-# mot reduce task: read -> sort -> reduce()
-def reduce_task(grouped):
-    ket_qua = {}
-    for khoa in sorted(grouped):
-        ket_qua[khoa] = reduce_fn(grouped[khoa])
-    return ket_qua
+# OutputFormat: ghi ket qua xuong collection thong_ke de giao dien doc lai
+def ghi_output(ket_qua):
+    client = MongoClient(MONGO_URI)
+    coll = client[DB_NAME][COLL_THONG_KE]
+    coll.drop()
+    dong = []
+    for chi_so, cac_nhom in BUCKETS.items():
+        for thu_tu, ten_nhom in enumerate(cac_nhom):
+            r = ket_qua.get((chi_so, ten_nhom))
+            if not r:
+                continue
+            n, mac, ty_le = r
+            dong.append({"chi_so": chi_so, "nhom": ten_nhom, "thu_tu": thu_tu,
+                         "so_nguoi": n, "so_mac": mac, "ty_le": ty_le})
+    coll.insert_many(dong)
+    client.close()
+    return len(dong)
 
 
-# OutputFormat
 def in_ket_qua(ket_qua):
     for chi_so, cac_nhom in BUCKETS.items():
         print(chi_so + ":")
@@ -139,32 +94,24 @@ def in_ket_qua(ket_qua):
         print()
 
 
-# Toan bo luong MapReduce, tach rieng de app.py dung lai
-def chay_pipeline(docs, so_split=SO_SPLIT, so_reduce=SO_REDUCE, log=False):
-    splits = chia_splits(docs, so_split)
+def chay_job():
+    docs = doc_input()
+    print(f"InputFormat: đọc {len(docs)} bệnh nhân từ {DB_NAME}.{COLL_NAME}")
 
-    map_out = []
-    for i, sp in enumerate(splits, 1):
-        regions, so_cap = map_task(sp, so_reduce)
-        map_out.append(regions)
-        if log:
-            con = sum(len(r) for r in regions)
-            print(f"Map task {i}: {len(sp):>6} bản ghi -> {so_cap:>6} cặp -> combine còn {con:>3} cặp")
+    cac_cap = []
+    for doc in docs:
+        cac_cap += map_fn(doc)
+    print(f"map: phát ra {len(cac_cap)} cặp (khóa, giá trị)")
+
+    nhom_khoa = gom_theo_khoa(cac_cap)
+    print(f"gom theo khóa: {len(nhom_khoa)} khóa")
 
     ket_qua = {}
-    for r in range(so_reduce):
-        grouped = shuffle(map_out, r)
-        if log:
-            print(f"Reduce task {r + 1}: đọc Region {r + 1} của {len(map_out)} map task -> {len(grouped)} khóa")
-        ket_qua.update(reduce_task(grouped))
-    return ket_qua
+    for khoa in sorted(nhom_khoa):
+        ket_qua[khoa] = reduce_fn(nhom_khoa[khoa])
 
-
-# chay_job = JobTracker: dieu phoi map -> combine/partition -> shuffle -> reduce
-def chay_job(so_split=SO_SPLIT, so_reduce=SO_REDUCE):
-    docs = doc_input()
-    ket_qua = chay_pipeline(docs, so_split, so_reduce, log=True)
-    print()
+    so_dong = ghi_output(ket_qua)
+    print(f"OutputFormat: ghi {so_dong} dòng vào {DB_NAME}.{COLL_THONG_KE}\n")
     in_ket_qua(ket_qua)
     return ket_qua
 

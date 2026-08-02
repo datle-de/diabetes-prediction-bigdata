@@ -8,6 +8,7 @@ CSV_PATH = "data/diabetes_prediction_dataset.csv"
 MONGO_URI = "mongodb://localhost:27017/"
 DB_NAME = "diabetes"
 COLL_NAME = "patients"
+COLL_THONG_KE = "thong_ke"
 
 # nguon tung nguong: private/kien_truc.txt muc 2.4
 #   Tuoi     - ADA/CDC Diabetes Risk Test

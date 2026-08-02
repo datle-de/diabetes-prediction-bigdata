@@ -10,18 +10,24 @@ KIẾN TRÚC VÀ QUYẾT ĐỊNH KỸ THUẬT - HỆ THỐNG DỰ ĐOÁN NGUY C�
                         |                            v
                      kết quả  <--  Concept 1: Map/Reduce viết tay (Python thuần)
 
-Lưu trữ: MongoDB, collection patients (96.146 document sau khử trùng lặp). Trong
-Concept 1 là nguồn dữ liệu InputFormat đọc lên; không gọi "DFS" vì vai trò đó là
-HDFS ở cụm thật. MongoDB do đề tài quy định.
+Lưu trữ: MongoDB, collection patients (96.146 document sau khử trùng lặp) và
+collection thong_ke (27 dòng, kết quả Job 1). Trong Concept 1, patients là nguồn dữ
+liệu InputFormat đọc lên; không gọi "DFS" vì vai trò đó là HDFS ở cụm thật. MongoDB
+do đề tài quy định.
 
-Xử lý: ba job MapReduce viết tay, mỗi job đúng dataflow Concept 1:
-  InputFormat -> map() -> partition/combine -> Region -> shuffle -> sort ->
-  reduce() -> OutputFormat
+Xử lý: hai job MapReduce viết tay, mỗi job đúng dataflow Concept 1:
+  InputFormat -> map() -> gom theo khóa -> sort -> reduce() -> OutputFormat
 
 Phục vụ: Streamlit ba chức năng.
+  Thống kê   đọc collection thong_ke mà Job 1 đã ghi sẵn.
+  Dự đoán    gọi Job 2, chạy tại chỗ mỗi lần người dùng bấm nút.
+  Tìm kiếm   truy vấn thẳng MongoDB (mục 5).
 
-Ba job khớp 1:1 ba chức năng: Thống kê gọi Job 1, Tìm kiếm gọi Job 3, Dự đoán gọi
-Job 2. Không có module nào nằm ngoài khung Concept 1.
+Job chạy tuần tự trên một máy. Không chia dữ liệu thành nhiều phần: đã đo trên
+100.000 bản ghi, chia ra rồi xử lý bằng nhiều tiến trình song song mất 0,40 s so với
+0,39 s khi không chia, tức không nhanh hơn - dữ liệu vào vừa bộ nhớ nên chi phí khởi
+tạo tiến trình ăn hết phần lợi. Vì không dùng nên toàn bộ bài nộp (báo cáo, slide,
+code) không nhắc tới việc chia dữ liệu, chia Region, partition hay combine.
 
 
 --------------------------------------------------------------------------
@@ -34,7 +40,7 @@ Job 2. Không có module nào nằm ngoài khung Concept 1.
     lệ; cả 911 đều diabetes/hypertension/heart_disease = 0. Loại là chủ quan.
   - bmi=27.32 lặp 25.495 dòng (25,5%): giữ, ghi là hạn chế. Trùng mean cột nên là
     dữ liệu điền khuyết bằng mean, không phải đo thật. Nhóm này mắc 6,01% so với
-    9,35% còn lại, làm loãng bucket BMI 25-29.9 của Job 1. Không khôi phục được nên
+    9,35% còn lại, làm loãng nhóm BMI 25-29.9 của Job 1. Không khôi phục được nên
     không điền lại.
   - HbA1c và glucose mỗi cột chỉ 18 giá trị phân biệt (age có 102): dấu hiệu dataset
     tổng hợp. Ghi nhận, không dùng làm căn cứ loại dòng.
@@ -44,6 +50,9 @@ Job 2. Không có module nào nằm ngoài khung Concept 1.
 
 MongoDB giữ giá trị thô. Chuẩn hóa nằm trong Job 2 chứ không ở bước nạp, để Thống kê
 và Tìm kiếm còn đọc được giá trị thật, và để mean/std chỉ tính từ train.
+
+Bước nạp đánh index cho 9 trường mà giao diện dùng để lọc (age, bmi, HbA1c_level,
+blood_glucose_level, gender, smoking_history, hypertension, heart_disease, diabetes).
 
 2.2 Số liệu EDA (100.000 dòng thô, tái lập bằng eda.ipynb)
 Nhãn: 91,50% không / 8,50% mắc.
@@ -96,17 +105,20 @@ chỉ đạt Acc 31.78 / Prec 11.08 / Rec 100 / F1 19.95 vì glucose>=126 phủ 
 --------------------------------------------------------------------------
 Bảng tỷ lệ mắc theo nhóm chỉ số (số ở 2.2). Chạy trên toàn bộ 96.146 document.
 
-Pha: map mỗi record -> ((chỉ số, nhóm), (1, nhãn)) | combine gom cục bộ | partition
-27 khóa về SO_REDUCE=2 Region | shuffle, sort, reduce tính tổng và tỷ lệ.
+Pha:
+  InputFormat   đọc 96.146 document từ collection patients.
+  map           mỗi bệnh nhân phát ra 8 cặp ((chỉ số, nhóm), (1, nhãn)), tổng
+                769.168 cặp.
+  gom theo khóa 769.168 cặp gom về 27 khóa.
+  reduce        mỗi khóa -> (số người, số ca mắc, tỷ lệ mắc %).
+  OutputFormat  ghi 27 dòng vào collection thong_ke.
 
-partition/combine: CÓ cả hai. 27 khóa nên chia Region cho nhiều reduce task mới có
-nghĩa. Combine gom được nhờ phép cộng có tính kết hợp, giảm shuffle 769.168 -> 108
-giá trị (7.122 lần). Kết quả không đổi theo số split/reduce: đã đối chiếu các cấu
-hình với cách cộng thẳng, đều khớp.
+Đây là job chạy theo lô: chạy một lần bằng lệnh python job1.py, kết quả nằm lại
+trong MongoDB, giao diện chỉ đọc lên hiển thị. Chạy lại khi dữ liệu thay đổi.
 
-Nền Ch3: Combiner và Partitioner là "user components (Optional)", "reducer can be
-combiner", partitioner mặc định key.hashCode()%n và cho tự override. partition() tự
-băm bằng tổng mã ký tự thay hash() vì hash() chuỗi đổi mỗi lần chạy, mất tái lập.
+Vì sao 8 cặp cho một bệnh nhân: một người đồng thời thuộc một nhóm tuổi, một nhóm
+HbA1c, một nhóm đường huyết, một nhóm BMI, và bốn nhóm phân loại (cao huyết áp,
+bệnh tim, giới tính, hút thuốc). Mỗi cặp đóng góp vào một dòng của bảng kết quả.
 
 
 --------------------------------------------------------------------------
@@ -117,9 +129,18 @@ băm bằng tổng mã ký tự thay hash() vì hash() chuỗi đổi mỗi lầ
 Lab 4 (Tuần 10).
 
 Không có pha huấn luyện: mô hình chính là dữ liệu. Toàn bộ chi phí dồn vào lúc dự
-đoán (quét cả 67.303 record train, khoảng 146 ms mỗi lượt), và đó chính là lý do
-chức năng này cần MapReduce - việc phải chia nhỏ nằm ngay trong chức năng người dùng
-bấm, không phải ở một bước chuẩn bị chạy sẵn từ trước.
+đoán: mỗi lượt quét cả tập dữ liệu, đo được khoảng 0,21 giây trên 96.146 bản ghi.
+
+Pha:
+  InputFormat   đọc dữ liệu bệnh nhân, mã hóa sẵn thành vectơ một lần.
+  map           mỗi bệnh nhân -> (khoảng cách tới người cần dự đoán, hồ sơ).
+  sort          sắp xếp theo khoảng cách tăng dần.
+  reduce        lấy K=5 hồ sơ đầu, đếm nhãn, bên nào nhiều hơn thì đó là kết quả.
+  OutputFormat  trả về nhãn dự đoán kèm 5 hồ sơ đã dẫn tới nhãn đó.
+
+Job này không có khóa: map chỉ sinh ra giá trị, reduce gộp toàn bộ kết quả map thành
+một kết quả duy nhất, giống dạng bài Map/Reduce đọc CSV rồi trả về một con số tổng
+hợp. Job 1 mới là job có khóa (27 khóa).
 
 Đặc trưng: dùng cả 8 trường, một quy tắc duy nhất - số thì chuẩn hóa, chữ thì one-hot,
 0/1 giữ nguyên. Ra vectơ 15 chiều.
@@ -139,24 +160,7 @@ khoảng cách là cách làm hợp lệ, và bỏ chúng thì lại mâu thuẫ
 thích. Bản chỉ 6 chiều cho số cao hơn (Rec 69.51 so với 64.63) nhưng kết quả không phải
 căn cứ chọn thiết kế.
 
-Khoảng cách: Euclid trên 6 chiều đó.
-
-Pha: map mỗi record train -> ("láng giềng", (khoảng cách, hồ sơ)) | combine giữ K
-cặp gần nhất trong từng map task | shuffle gom về một reduce task | reduce chọn K
-gần nhất trong số ứng viên rồi bỏ phiếu đa số.
-
-partition/combine: combine CÓ, partition KHÔNG. Cả job chỉ một khóa nên chia Region
-vô nghĩa. Combine ở đây là chọn K nhỏ nhất, KHÁC kiểu combine của Job 1 vốn là phép
-cộng - hai job trả lời cùng một câu hỏi của slide bằng hai loại phép gom khác nhau.
-
-Vì sao combine chọn K nhỏ nhất không làm sai kết quả: nếu một bệnh nhân thuộc K gần
-nhất của toàn tập thì trong split của chính nó, nó cũng phải thuộc K gần nhất - vì
-toàn tập có nhiều nhất K-1 người gần hơn nó, nên trong split cũng nhiều nhất K-1.
-Đã đối chiếu 30 hồ sơ x 5 cấu hình split (1, 3, 4, 7, 16) = 150 lượt với cách quét
-thẳng toàn tập không chia split: 0 lượt lệch.
-
-Combine giảm được bao nhiêu: mỗi map task phát 16.826 cặp, combine còn 5. Cả job
-chuyển 20 giá trị qua shuffle thay vì 67.303, giảm 3.365 lần.
+Khoảng cách: Euclid trên 15 chiều đó.
 
 Các mô hình đã cân và loại:
   - Hồi quy tuyến tính (lm ở Ch6, LinearRegression ở Lab 2 câu 8): cho ra số liên
@@ -166,30 +170,22 @@ Các mô hình đã cân và loại:
     gradient descent, kéo theo tốc độ học và điều kiện dừng phải tự bảo vệ. Đã cài
     thử và đo trên đúng tập test này, kết quả ngang KNN (chênh recall đúng 1 bệnh
     nhân trong 82 ca mắc) nên không có lý do gánh thêm phần đó.
-  - Random Forest (Ch6, Lab 4): hộp đen, không chỉ ra được căn cứ của một dự đoán;
-    bản R phải gọi thư viện, không có kiểu huấn luyện chia nhỏ theo MapReduce.
+  - Random Forest (Ch6, Lab 4): hộp đen, không chỉ ra được căn cứ của một dự đoán.
   - Cộng trung bình prevalence nhiều chỉ số: không có cơ sở xác suất.
   - Deep Learning: chỉ được nhắc tên ở Ch1, quá mức cho nhãn nhị phân.
 
 
 --------------------------------------------------------------------------
-5. JOB 3 - TÌM KIẾM, LỌC
+5. TÌM KIẾM, LỌC
 --------------------------------------------------------------------------
-Lọc bệnh nhân theo điều kiện trên từng chỉ số. Bám Lab 2 câu 7 (lọc record theo cột,
-Age>=30), khác ở reduce trả cả danh sách chứ không chỉ đếm.
-Pha: map giữ record thỏa | shuffle gom theo khóa | reduce -> (số khớp, danh sách).
+Lọc bệnh nhân theo điều kiện trên từng chỉ số. Các ô trên giao diện được ghép thành
+một truy vấn MongoDB; các trường dùng để lọc đã được đánh index ở bước nạp.
 
-partition/combine: KHÔNG cả hai. Một khóa nên partition vô nghĩa; reduce cần chính
-danh sách record nên gom cục bộ không bớt được gì qua shuffle.
-
-Viết tay thay vì find() vì find() giấu pha map vào engine Mongo, mà mục tiêu là thể
-hiện Concept 1; đây cũng là chức năng gần Lab 2 câu 7 nhất. Kết quả khớp find() trên
-mọi bộ lọc, tốc độ tương đương vì dữ liệu đã trong RAM.
-
-Ba job, ba quyết định khác nhau về partition và combine:
-  Job 1  combine CÓ (phép cộng)       partition CÓ    (27 khóa)
-  Job 2  combine CÓ (chọn K nhỏ nhất) partition KHÔNG (1 khóa)
-  Job 3  combine KHÔNG                partition KHÔNG (1 khóa)
+Vì sao không viết thành job MapReduce: đây là chức năng tương tác, người dùng kéo
+thanh trượt là phải có kết quả ngay, nên để hệ quản trị cơ sở dữ liệu làm đúng việc
+của nó. MapReduce trong đồ án dành cho hai phần tính toán trên toàn bộ dữ liệu là
+Thống kê và Dự đoán. Trong báo cáo, chức năng này được mô tả đúng như vậy - là tính
+năng của tầng giao diện, không vẽ theo Concept 1.
 
 
 --------------------------------------------------------------------------
@@ -199,9 +195,9 @@ Tách train/test 70-30 theo Lab 4, tất định theo SEED=42: train 67.303, tes
 mean/std chỉ tính từ train để không rò rỉ tập test.
 
 Chấm trên 1.000 hồ sơ lấy ngẫu nhiên từ tập test, trong đó có 82 ca mắc. Lý do không
-chấm hết 28.843: KNN không có mô hình dựng sẵn, mỗi hồ sơ là một job MapReduce quét
-toàn bộ tập train nên mất khoảng 146 ms; chấm hết sẽ mất khoảng 70 phút. Đây là
-nhược điểm của phương pháp, ghi rõ chứ không giấu.
+chấm hết 28.843: KNN không có mô hình dựng sẵn, mỗi hồ sơ phải quét toàn bộ tập
+train; chấm hết sẽ mất hàng chục phút. Đây là nhược điểm của phương pháp, ghi rõ chứ
+không giấu.
 
 Confusion matrix, Accuracy, Precision, Recall, F1, kèm mốc ZeroR (đoán tất cả không
 mắc). Dữ liệu lệch 91,5/8,5 nên accuracy đơn lẻ đánh lừa: chỉ cần đoán ai cũng khỏe
@@ -228,54 +224,53 @@ Mỗi dự đoán tự kiểm chứng được: hệ thống chỉ ra đúng 5 b
 7. ƯU VÀ NHƯỢC ĐIỂM CỦA PHƯƠNG PHÁP
 --------------------------------------------------------------------------
 Ưu điểm
-  - Mỗi pha của Concept 1 là một hàm riêng trong code, đọc file là thấy luồng phân
-    bố dữ liệu, không có pha nào bị thư viện giấu đi.
-  - Ba job cho ba câu trả lời khác nhau về partition/combine, và hai kiểu combine
-    khác nhau (phép cộng, chọn K nhỏ nhất).
-  - Combine giảm khối lượng qua shuffle rất mạnh và đo được: 7.122 lần ở Job 1,
-    3.365 lần ở Job 2.
+  - Mỗi pha của Concept 1 là một hàm riêng trong code, đọc file là thấy luồng xử lý,
+    không có pha nào bị thư viện giấu đi.
+  - Hai job dùng chung một khuôn map/reduce nhưng reduce khác nghĩa: một bên cộng
+    dồn theo khóa, một bên chọn K nhỏ nhất rồi bỏ phiếu.
+  - Job 1 chạy theo lô, kết quả nằm lại trong MongoDB nên giao diện mở tab Thống kê
+    là có ngay, không tính lại.
   - Kết quả dự đoán giải thích được: chỉ ra đúng 5 bệnh nhân dẫn tới kết luận, kèm
     chỉ số của họ.
-  - Không có siêu tham số phải dò: chỉ một tham số K, lấy theo Lab 4.
+  - Không có siêu tham số phải dò: chỉ một tham số K.
 
 Nhược điểm
-  - Chạy trên một máy: mô phỏng đúng luồng phân bố nhưng các map task chạy tuần tự,
-    không đo được lợi ích thời gian thật của song song hóa.
-  - Job 2 dồn toàn bộ chi phí sang lúc dự đoán nên phải chấm điểm trên mẫu 1.000 hồ
-    sơ thay vì cả tập test.
-  - Job 3 quét toàn tập, không dùng index của MongoDB nên không co giãn bằng find()
-    khi dữ liệu lớn hơn nhiều.
+  - Chạy trên một máy, tuần tự. Ở quy mô dữ liệu của đồ án thì chia ra xử lý song
+    song không nhanh hơn, nên lợi ích của mô hình phân tán chưa thể hiện được bằng
+    số đo.
+  - Job 2 dồn toàn bộ chi phí sang lúc dự đoán: mỗi lần dự đoán quét lại toàn bộ dữ
+    liệu, thời gian tăng theo số bản ghi. Vì vậy phải chấm điểm trên mẫu 1.000 hồ sơ
+    thay vì cả tập test.
   - Recall 64,63%: còn bỏ sót hơn một phần ba ca bệnh.
   - Dataset là dữ liệu tổng hợp (HbA1c và đường huyết chỉ 18 giá trị phân biệt,
     25,5% số dòng có bmi = 27.32 là giá trị điền khuyết), nên kết quả không suy ra
     được cho dân số thật.
 
 Hướng mở rộng
-  - Viết lại cùng logic bằng PySpark (Lab 3) và so sánh khi dữ liệu lớn hơn.
-  - Chạy trên cụm nhiều máy để các map task thật sự song song.
+  - Viết lại cùng logic bằng PySpark (Lab 3) và chạy trên cụm nhiều máy, đo thời gian
+    khi dữ liệu vượt quá sức một máy.
+  - Bỏ bớt ứng viên trước khi tính khoảng cách để Job 2 không phải quét toàn bộ.
   - Thử các giá trị K khác và cách đo khoảng cách khác.
 
 
 --------------------------------------------------------------------------
 8. ENGINE VIẾT TAY
 --------------------------------------------------------------------------
-Core không dùng PySpark/sklearn/pandas. Viết tay để lộ rõ từng pha
-split-map-shuffle-reduce của Concept 1; spark.sql, pandas.groupby, numpy vectorize
-đều giấu các pha thành hộp đen. pandas chỉ ở app.py để trình bày bảng và biểu đồ;
-sklearn không dùng ở đâu.
+Core không dùng PySpark/sklearn/pandas. Viết tay để lộ rõ từng pha map/reduce của
+Concept 1; spark.sql, pandas.groupby, numpy vectorize đều giấu các pha thành hộp
+đen. pandas chỉ ở app.py để trình bày bảng và biểu đồ; sklearn không dùng ở đâu.
 
 MapReduce (Lab 2, Tuần 05-06): tự viết Map()/Reduce() Python đọc CSV đếm theo cột.
 PySpark (Lab 3, Tuần 07-08): SparkSession + SparkSQL qua createTempView, không RDD.
-RDD có ở Ch5 lý thuyết nhưng Lab 3 dùng DataFrame/SparkSQL; kể cả RDD, shuffle thật
-vẫn nằm trong runtime Spark, còn shuffle() trong ba job là hàm tự viết.
+RDD có ở Ch5 lý thuyết nhưng Lab 3 dùng DataFrame/SparkSQL.
 
 
 --------------------------------------------------------------------------
 9. NGUỒN
 --------------------------------------------------------------------------
 Concept 1 / MapReduce  Ch4 (Concept 1, slide "Exer for concept 1"), Ch2 (JobTracker/
-                       TaskTracker), Ch3 (word count, Combiner/Partitioner), Lab 2
-                       câu 7, Dean & Ghemawat 2004.
+                       TaskTracker), Ch3 (word count), Lab 2 câu 7, Dean &
+                       Ghemawat 2004.
 KNN                    Ch6 và Lab 4 (Tuần 10), k=5.
 Đánh giá               Ch6 (R), Lab 4 (Tuần 10): train/test 70-30, confusion matrix,
                        accuracy.
@@ -290,16 +285,40 @@ diagram (chỉ đề nhắn tin, giao hàng cần).
 --------------------------------------------------------------------------
 10. PHÂN GIAI ĐOẠN (Ch3.2)
 --------------------------------------------------------------------------
-Giai đoạn là vòng đời hệ thống, khác các pha nội bộ split-map-shuffle-reduce.
-  GĐ1  Tổ chức, phân bố dữ liệu    CSV -> khử trùng lặp -> MongoDB
-  GĐ2  MapReduce thống kê (Job 1)  -> bảng tỷ lệ mắc theo nhóm chỉ số
+Giai đoạn là vòng đời hệ thống, khác các pha nội bộ map/reduce.
+  GĐ1  Tổ chức, phân bố dữ liệu    CSV -> khử trùng lặp -> MongoDB + index
+  GĐ2  MapReduce thống kê (Job 1)  -> bảng tỷ lệ mắc, ghi vào collection thong_ke
   GĐ3  MapReduce dự đoán (Job 2)   tách train/test -> chuẩn hóa từ train -> K láng
                                    giềng gần nhất -> nhãn kèm căn cứ
-  GĐ4  Phục vụ                     Streamlit 3 chức năng (Job 3 chạy tại chỗ theo
-                                   bộ lọc người dùng)
-
-Ba job tách riêng vì reduce khác nghĩa: Job 1 đếm và tính tỷ lệ, Job 2 chọn K gần
-nhất rồi bỏ phiếu, Job 3 gộp danh sách.
+  GĐ4  Phục vụ                     Streamlit 3 chức năng
 
 Khi đánh giá thì tách train/test để có phần dữ liệu mô hình chưa thấy. Khi phục vụ
 trong app thì dùng cả 96.146 record, vì đó là toàn bộ dữ liệu hệ thống đang có.
+
+
+--------------------------------------------------------------------------
+11. CÂU HỎI THỦ SẴN (chỉ để trả lời miệng, không có trong bài nộp)
+--------------------------------------------------------------------------
+Hỏi: Sao không chia dữ liệu ra xử lý?
+  Nhóm có đo. Ở 100.000 bản ghi, chia ra chạy song song bằng nhiều tiến trình mất
+  0,40 giây, không chia mất 0,39 giây - không nhanh hơn, vì dữ liệu vừa bộ nhớ và
+  chi phí khởi tạo tiến trình lớn hơn phần tiết kiệm được. Nên job đọc thẳng qua
+  InputFormat rồi map từng bản ghi.
+
+Hỏi: Vậy chia ra thì bao giờ mới có lợi?
+  Khi dữ liệu vượt quá sức chứa hoặc sức tính của một máy, lúc đó bắt buộc phải chia
+  cho nhiều máy. Ở quy mô đồ án thì chưa tới ngưỡng đó.
+
+Hỏi: Tìm kiếm sao không làm bằng MapReduce?
+  Đó là chức năng tương tác, phải trả kết quả ngay khi người dùng kéo thanh trượt.
+  Nhóm để MongoDB làm và đã đánh index cho các trường lọc. MapReduce trong đồ án
+  dành cho hai phần tính trên toàn bộ dữ liệu là Thống kê và Dự đoán.
+
+Hỏi: Job 2 không có khóa thì có còn là MapReduce không?
+  Còn. map vẫn áp lên từng bản ghi độc lập rồi phát ra giá trị, reduce vẫn gộp toàn
+  bộ giá trị đó thành một kết quả. Dạng bài đọc CSV rồi đếm số bản ghi thỏa điều
+  kiện cũng không có khóa.
+
+Hỏi: Job 1 chạy lúc nào?
+  Chạy theo lô bằng lệnh python job1.py, ghi 27 dòng vào collection thong_ke. Giao
+  diện chỉ đọc lên. Chạy lại khi dữ liệu thay đổi.
