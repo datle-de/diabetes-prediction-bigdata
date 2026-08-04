@@ -1,7 +1,6 @@
 .venv/
 __pycache__/
 *.pyc
+hadoop/
 .vscode/
-private/CLAUDE.md
-private/docs/
-private/bao_cao/
+private/

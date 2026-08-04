@@ -1,8 +1,10 @@
 import csv
+import os
 
 from pymongo import MongoClient
 
-from config import CSV_PATH, MONGO_URI, DB_NAME, COLL_NAME
+from config import (CSV_PATH, MONGO_URI, DB_NAME, COLL_NAME, COT,
+                    THU_MUC_HADOOP, FILE_INPUT)
 
 SO_NGUYEN = ("hypertension", "heart_disease", "blood_glucose_level", "diabetes")
 SO_THUC = ("age", "bmi", "HbA1c_level")
@@ -34,6 +36,15 @@ def chuyen_kieu(r):
     return doc
 
 
+# Hadoop Streaming doc du lieu tu file, nen sau khi nap MongoDB thi xuat lai
+# thanh mot file phang de ba job doc chung. Doc theo _id de thu tu co dinh.
+def xuat_input_hadoop(coll):
+    os.makedirs(THU_MUC_HADOOP, exist_ok=True)
+    with open(FILE_INPUT, "w", encoding="utf-8", newline="\n") as f:
+        for doc in coll.find({}, {"_id": 0}).sort("_id", 1):
+            f.write(",".join(str(doc[c]) for c in COT) + "\n")
+
+
 def main():
     goc, sach = doc_va_khu_trung(CSV_PATH)
     print(f"Đọc {len(goc)} dòng, khử trùng lặp còn {len(sach)}")
@@ -51,6 +62,9 @@ def main():
     print(f"Đã nạp {tong} bệnh nhân vào {DB_NAME}.{COLL_NAME}, "
           f"trong đó {mac} ca mắc ({100.0 * mac / tong:.2f}%)")
     print(f"Đã đánh index cho {len(TRUONG_LOC)} trường dùng để lọc")
+
+    xuat_input_hadoop(coll)
+    print(f"Đã xuất {tong} bản ghi ra {FILE_INPUT} làm dữ liệu vào cho Hadoop")
     client.close()
 
 

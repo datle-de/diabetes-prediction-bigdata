@@ -2,12 +2,12 @@ import pandas as pd
 import streamlit as st
 from pymongo import MongoClient
 
-import job1
 import job2
-from config import MONGO_URI, DB_NAME, COLL_NAME, COLL_THONG_KE
+from config import (MONGO_URI, DB_NAME, COLL_NAME, COLL_THONG_KE, BUCKETS,
+                    GIOI, HUT, K, NGUONG)
 
-GIOI_FULL = ["Female", "Male", "Other"]
-HUT_FULL = ["No Info", "current", "ever", "former", "never", "not current"]
+GIOI_FULL = list(GIOI)
+HUT_FULL = list(HUT)
 
 # ten dieu kien tren giao dien -> ten truong trong MongoDB
 KHOANG = {
@@ -31,13 +31,8 @@ def doc_thong_ke():
 
 
 @st.cache_data
-def doc_patients():
-    return job2.doc_input()
-
-
-@st.cache_data
-def chuan_bi_du_doan():
-    return job2.chuan_bi(doc_patients())
+def tham_so_chuan_hoa():
+    return job2.thong_ke_chuan_hoa(job2.doc_input())
 
 
 # gioi han va sap xep cac dieu kien tren giao dien thanh mot truy van MongoDB
@@ -60,16 +55,17 @@ def tao_truy_van(gioi, hut, nhan, tuoi, bmi, hba1c, glucose, cao_ha, benh_tim):
 
 def tab_thong_ke():
     st.header("Thống kê tỷ lệ mắc theo từng chỉ số")
-    st.caption("Kết quả của job MapReduce thống kê: map phát ra cặp (chỉ số, nhóm) cho "
-               "từng bệnh nhân, reduce cộng dồn thành số người và số ca mắc của mỗi nhóm. "
-               "Job chạy theo lô bằng lệnh python job1.py và ghi kết quả vào MongoDB.")
+    st.caption("Kết quả của job MapReduce thống kê chạy trên Hadoop: map phát ra cặp "
+               "(chỉ số, nhóm) cho từng bệnh nhân, reduce cộng dồn thành số người và số "
+               "ca mắc của mỗi nhóm. Job chạy theo lô bằng lệnh python job1.py và ghi "
+               "kết quả vào MongoDB.")
 
     dong = doc_thong_ke()
     if not dong:
         st.warning("Chưa có kết quả thống kê. Chạy lệnh: python job1.py")
         return
 
-    for chi_so in job1.BUCKETS:
+    for chi_so in BUCKETS:
         bang = [{"Nhóm": d["nhom"], "Số người": d["so_nguoi"], "Số mắc": d["so_mac"],
                  "Tỷ lệ mắc (%)": round(d["ty_le"], 2)}
                 for d in dong if d["chi_so"] == chi_so]
@@ -120,10 +116,10 @@ def tab_tim_kiem():
 
 def tab_du_doan():
     st.header("Dự đoán nguy cơ tiểu đường cho một người")
-    st.caption(f"Mỗi lần bấm nút là một lần chạy job MapReduce: map tính khoảng cách từ "
-               f"người này tới từng bệnh nhân trong dữ liệu, reduce chọn {job2.K} người "
-               f"gần nhất rồi lấy nhãn chiếm đa số.")
-    mau, mean, std = chuan_bi_du_doan()
+    st.caption(f"Mỗi lần bấm nút là một job MapReduce chạy trên Hadoop: map tính khoảng "
+               f"cách từ người này tới từng bệnh nhân trong dữ liệu, Hadoop sắp xếp theo "
+               f"khoảng cách, reduce lấy {K} người gần nhất rồi theo nhãn chiếm đa số.")
+    mean, std = tham_so_chuan_hoa()
 
     c1, c2 = st.columns(2)
     gioi = c1.selectbox("Giới tính", GIOI_FULL)
@@ -147,13 +143,14 @@ def tab_du_doan():
             "hypertension": 1 if cao_ha else 0,
             "heart_disease": 1 if benh_tim else 0,
         }
-        # dung chinh ham vector() cua job2.py -> ma hoa y het luc danh gia
-        p, lang_gieng = job2.du_doan(job2.vector(doc, mean, std), mau)
-        nhan = "MẮC" if p >= job2.NGUONG else "KHÔNG MẮC"
+        # dung chinh ham vector() cua mapper -> ma hoa y het luc danh gia
+        with st.spinner("Đang chạy job MapReduce trên Hadoop..."):
+            p, lang_gieng = job2.du_doan(job2.vector(doc, mean, std), mean, std)
+        nhan = "MẮC" if p >= NGUONG else "KHÔNG MẮC"
 
-        so_mac = round(p * job2.K)
-        st.metric("Số người mắc trong nhóm láng giềng", f"{so_mac}/{job2.K}")
-        if p >= job2.NGUONG:
+        so_mac = round(p * K)
+        st.metric("Số người mắc trong nhóm láng giềng", f"{so_mac}/{K}")
+        if p >= NGUONG:
             st.error(f"Dự đoán: {nhan}")
         else:
             st.success(f"Dự đoán: {nhan}")
@@ -172,7 +169,7 @@ def tab_du_doan():
                 "Bệnh tim": hs["heart_disease"],
                 "Chẩn đoán": hs["diabetes"],
             })
-        st.subheader(f"{job2.K} bệnh nhân gần nhất trong dữ liệu")
+        st.subheader(f"{K} bệnh nhân gần nhất trong dữ liệu")
         st.caption("Nhãn dự đoán chính là nhãn chiếm đa số trong cột Chẩn đoán.")
         st.dataframe(pd.DataFrame(bang), hide_index=True)
 
