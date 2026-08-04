@@ -9,9 +9,9 @@ from config import (COT, SO, K, NGUONG, SEED, TY_LE_TEST, SO_MAU_TEST,
 from map_job2 import vector
 
 
-# InputFormat: file do load_mongo.py xuat ra tu collection patients
-def doc_input(path=FILE_INPUT):
-    with open(path, encoding="utf-8") as f:
+# file do load_mongo.py xuat ra tu collection patients, cung la dau vao cua job
+def doc_input():
+    with open(FILE_INPUT, encoding="utf-8") as f:
         return [dict(zip(COT, dong.rstrip("\n").split(","))) for dong in f]
 
 
@@ -52,12 +52,11 @@ def du_doan(x, mean, std):
     ghi_tham_so(mean, std, x)
     cac_dong, _ = chay_hadoop.chay("map_job2.py", "reduce_job2.py",
                                    FILE_INPUT, RA_JOB2)
-    so_mac, k = cac_dong[0].split("\t")
     lang_gieng = []
     for dong in cac_dong[1:]:
         d, ho_so = dong.split("\t")
         lang_gieng.append((float(d), dict(zip(COT, ho_so.split(",")))))
-    return int(so_mac) / int(k), lang_gieng
+    return int(cac_dong[0]) / K, lang_gieng
 
 
 # Danh gia chay mot job duy nhat cho ca lo: dau vao la cac ho so test, mapper

@@ -86,17 +86,24 @@ Lệnh phụ, không dùng khi demo:
 4. LỆNH HADOOP CHẠY TAY
 ================================================================
 Ba job đều gọi Hadoop qua chay_hadoop.py. Muốn gõ thẳng câu lệnh Hadoop thay vì
-chạy script thì dùng lệnh dưới đây. Thư mục kết quả phải chưa tồn tại, nếu đã có
-thì xóa trước:
+chạy script thì mở PowerShell tại thư mục mã nguồn và làm theo ba bước sau.
 
-    rmdir /s /q hadoop\ket_qua_job1
+Bước 1, xóa thư mục kết quả cũ vì Hadoop từ chối ghi đè:
 
-Job 1 - Thống kê, gõ trên một dòng:
+    Remove-Item -Recurse -Force hadoop\ket_qua_job1
+
+Bước 2, chạy job. Gõ trên một dòng:
 
     hadoop jar C:\hadoop-3.3.6\share\hadoop\tools\lib\hadoop-streaming-3.3.6.jar -mapper "python C:/y4s3/big_data/diabetes-prediction/map_job1.py" -reducer "python C:/y4s3/big_data/diabetes-prediction/reduce_job1.py" -input C:/y4s3/big_data/diabetes-prediction/hadoop/patients.csv -output C:/y4s3/big_data/diabetes-prediction/hadoop/ket_qua_job1 -numReduceTasks 1
 
-Kết quả nằm ở hadoop\ket_qua_job1\part-00000, 27 dòng. Chạy tiếp python job1.py
-để nạp 27 dòng đó vào MongoDB cho giao diện đọc.
+Bước 3, xem kết quả:
+
+    Get-Content hadoop\ket_qua_job1\part-00000
+
+Ra 27 dòng. Chạy tiếp python job1.py để nạp 27 dòng đó vào MongoDB cho giao diện
+đọc. Trong nhật ký Hadoop in ra ở bước 2 có thể chỉ cho giảng viên xem các dòng:
+number of splits, Map input records, Map output records, Combine input records,
+Reduce input groups, Reduce output records.
 
 Job 2 - Dự đoán: cần file hadoop\tham_so.json mô tả người cần dự đoán, do
 app.py ghi ra khi bấm nút, nên job này chạy tay ít có ý nghĩa. Lệnh tương tự,

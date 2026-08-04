@@ -9,7 +9,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 # dau gach nguoc trong ten chuong trinh la ky tu dac biet (\r, \n...).
 GOC = os.path.dirname(os.path.abspath(__file__)).replace("\\", "/")
 
-CSV_PATH = "data/diabetes_prediction_dataset.csv"
+CSV_PATH = GOC + "/data/diabetes_prediction_dataset.csv"
 
 MONGO_URI = "mongodb://localhost:27017/"
 DB_NAME = "diabetes"

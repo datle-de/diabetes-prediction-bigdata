@@ -16,8 +16,8 @@ def reduce_fn(cac_nhan):
 
 def doc_cap():
     for dong in sys.stdin:
-        khoa, nhan = dong.rstrip("\n").split("\t")
-        yield khoa, int(nhan)
+        khoa, gia_tri = dong.rstrip("\n").split("\t")
+        yield khoa, int(gia_tri)
 
 
 def lay_khoa(cap):
@@ -26,6 +26,7 @@ def lay_khoa(cap):
 
 # Hadoop da sort theo khoa nen cac cap cung khoa nam lien nhau, chi can cat
 # theo khoa la duoc danh sach gia tri cua tung khoa.
-for khoa, nhom in groupby(doc_cap(), key=lay_khoa):
-    n, mac, ty_le = reduce_fn([nhan for _, nhan in nhom])
-    print(f"{khoa}\t{n}\t{mac}\t{ty_le:.6f}")
+if __name__ == "__main__":
+    for khoa, nhom in groupby(doc_cap(), key=lay_khoa):
+        n, mac, ty_le = reduce_fn([gia_tri for _, gia_tri in nhom])
+        print(f"{khoa}\t{n}\t{mac}\t{ty_le:.6f}")

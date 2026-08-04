@@ -18,12 +18,13 @@ def vector(doc, mean, std):
     return x
 
 
-# map: mot benh nhan -> (khoang cach toi nguoi can du doan, ho so)
+# map: mot benh nhan -> cap (khoang cach toi nguoi can du doan, ho so nguyen ven)
 # Khoang cach lam khoa nen ghi voi do rong co dinh: Hadoop sort khoa theo chuoi,
 # co so 0 dan dau thi thu tu chuoi trung voi thu tu so.
-def map_fn(doc, x, mean, std):
+def map_fn(dong, x, mean, std):
+    doc = dict(zip(COT, dong.split(",")))
     d = math.dist(vector(doc, mean, std), x)
-    return f"{d:012.6f}"
+    return f"{d:012.6f}", dong
 
 
 if __name__ == "__main__":
@@ -33,6 +34,5 @@ if __name__ == "__main__":
     mean, std, x = tham_so["mean"], tham_so["std"], tham_so["x"]
 
     for dong in sys.stdin:
-        dong = dong.rstrip("\n")
-        doc = dict(zip(COT, dong.split(",")))
-        print(map_fn(doc, x, mean, std) + "\t" + dong)
+        khoa, gia_tri = map_fn(dong.rstrip("\n"), x, mean, std)
+        print(khoa + "\t" + gia_tri)

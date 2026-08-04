@@ -18,7 +18,8 @@ def nhom(gia_tri, nguong, nhan):
 # map: mot benh nhan -> 8 cap (khoa "chi so|nhom", nhan mac benh)
 # Mot nguoi cung luc thuoc mot nhom tuoi, mot nhom HbA1c, mot nhom duong huyet,
 # mot nhom BMI va bon nhom phan loai. Moi cap gop vao mot dong cua bang ket qua.
-def map_fn(doc):
+def map_fn(dong):
+    doc = dict(zip(COT, dong.split(",")))
     y = doc["diabetes"]
     return [
         ("Tuổi|" + nhom(float(doc["age"]), NGUONG_TUOI, BUCKETS["Tuổi"]), y),
@@ -34,9 +35,9 @@ def map_fn(doc):
     ]
 
 
-# Hadoop dua tung dong cua file dau vao qua stdin, va gom cac cap phat ra o day
-# theo khoa (phan truoc dau tab) truoc khi chuyen sang reduce.
-for dong in sys.stdin:
-    doc = dict(zip(COT, dong.rstrip("\n").split(",")))
-    for khoa, nhan in map_fn(doc):
-        print(khoa + "\t" + nhan)
+# Hadoop dua tung dong trong split cua map task nay qua stdin, doc cap phat ra
+# o day roi gom chung theo khoa (phan truoc dau tab) truoc khi sang reduce.
+if __name__ == "__main__":
+    for dong in sys.stdin:
+        for khoa, gia_tri in map_fn(dong.rstrip("\n")):
+            print(khoa + "\t" + gia_tri)

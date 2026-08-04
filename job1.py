@@ -23,10 +23,7 @@ def ghi_mongo(ket_qua):
     dong = []
     for chi_so, cac_nhom in BUCKETS.items():
         for thu_tu, ten_nhom in enumerate(cac_nhom):
-            r = ket_qua.get((chi_so, ten_nhom))
-            if not r:
-                continue
-            n, mac, ty_le = r
+            n, mac, ty_le = ket_qua[(chi_so, ten_nhom)]
             dong.append({"chi_so": chi_so, "nhom": ten_nhom, "thu_tu": thu_tu,
                          "so_nguoi": n, "so_mac": mac, "ty_le": ty_le})
     coll.insert_many(dong)
@@ -38,10 +35,8 @@ def in_ket_qua(ket_qua):
     for chi_so, cac_nhom in BUCKETS.items():
         print(chi_so + ":")
         for ten_nhom in cac_nhom:
-            r = ket_qua.get((chi_so, ten_nhom))
-            if r:
-                n, mac, ty_le = r
-                print(f"  {ten_nhom:<12}: n={n:>6}  mắc={mac:>5}  tỷ lệ mắc={ty_le:>6.2f}%")
+            n, mac, ty_le = ket_qua[(chi_so, ten_nhom)]
+            print(f"  {ten_nhom:<12}: n={n:>6}  mắc={mac:>5}  tỷ lệ mắc={ty_le:>6.2f}%")
         print()
 
 
