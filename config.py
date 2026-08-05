@@ -34,6 +34,11 @@ RA_DANH_GIA = THU_MUC_HADOOP + "/ket_qua_danh_gia"
 COT = ("gender", "age", "hypertension", "heart_disease", "smoking_history",
        "bmi", "HbA1c_level", "blood_glucose_level", "diabetes")
 
+# Cac gia tri co trong hai truong phan loai. Job 1 lay lam nhom thong ke,
+# Job 2 lay lam cot one-hot, giao dien lay lam danh sach chon.
+GIOI = ("Female", "Male", "Other")
+HUT = ("No Info", "current", "ever", "former", "never", "not current")
+
 # nguon tung nguong: private/kien_truc.txt muc 2.4
 #   Tuoi     - ADA/CDC Diabetes Risk Test
 #   HbA1c    - ADA Standards of Care in Diabetes
@@ -51,8 +56,8 @@ BUCKETS = {
     "BMI":          ["<18.5", "18.5-24.9", "25-29.9", ">=30"],
     "Cao huyết áp": ["Không", "Có"],
     "Bệnh tim":     ["Không", "Có"],
-    "Giới tính":    ["Female", "Male", "Other"],
-    "Hút thuốc":    ["No Info", "current", "ever", "former", "never", "not current"],
+    "Giới tính":    list(GIOI),
+    "Hút thuốc":    list(HUT),
 }
 
 # Tham so cua Job 2
@@ -63,8 +68,6 @@ TY_LE_TEST = 0.3      # tach train/test 70-30
 SO_MAU_TEST = 1000    # so ho so cham diem, lay ngau nhien tu tap test
 
 # Dac trung do khoang cach cua Job 2, dung ca 8 truong cua du lieu:
-# so thi chuan hoa, chu thi one-hot, bien 0/1 giu nguyen
+# so thi chuan hoa, chu thi one-hot theo GIOI va HUT, bien 0/1 giu nguyen
 SO = ("age", "bmi", "HbA1c_level", "blood_glucose_level")
 NHI_PHAN = ("hypertension", "heart_disease")
-GIOI = ("Female", "Male", "Other")
-HUT = ("No Info", "current", "ever", "former", "never", "not current")

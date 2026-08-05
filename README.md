@@ -9,8 +9,9 @@ Nhóm 10 - Lê Trần Tiến Đạt (22DH110719), Vũ Hồng Huy (24DH113458)
 Windows 10/11, Python 3.11 trở lên, MongoDB Community Server chạy tại
 localhost cổng 27017.
 
-JDK 11 và Apache Hadoop 3.3.6, cài theo Phụ lục Lab 1. Ba job MapReduce của
-đồ án chạy thật trên Hadoop ở chế độ Standalone bằng công cụ Hadoop Streaming.
+JDK 11 và Apache Hadoop 3.3.6, cài theo Phụ lục Lab 1. Hai job MapReduce phục vụ
+chức năng của hệ thống và một job đo kết quả dự đoán, cả ba đều chạy thật trên
+Hadoop ở chế độ Standalone bằng công cụ Hadoop Streaming.
 
 Kiểm tra Hadoop đã sẵn sàng:
 
@@ -101,9 +102,9 @@ Bước 3, xem kết quả:
     Get-Content hadoop\ket_qua_job1\part-00000
 
 Ra 27 dòng. Chạy tiếp python job1.py để nạp 27 dòng đó vào MongoDB cho giao diện
-đọc. Trong nhật ký Hadoop in ra ở bước 2 có thể chỉ cho giảng viên xem các dòng:
-number of splits, Map input records, Map output records, Combine input records,
-Reduce input groups, Reduce output records.
+đọc. Nhật ký Hadoop in ra ở bước 2 chứa các dòng number of splits, Map input
+records, Map output records, Reduce input groups, Reduce output records; đây là
+nguồn của các con số nêu trong báo cáo.
 
 Job 2 - Dự đoán: cần file hadoop\tham_so.json mô tả người cần dự đoán, do
 app.py ghi ra khi bấm nút, nên job này chạy tay ít có ý nghĩa. Lệnh tương tự,

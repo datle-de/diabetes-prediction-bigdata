@@ -21,8 +21,13 @@ def chay(mapper, reducer, dau_vao, thu_muc_ra):
         "-numReduceTasks", "1",
     ]
     print(" ".join(lenh))
-    nhat_ky = subprocess.run(lenh, capture_output=True, text=True,
-                             encoding="utf-8", errors="replace").stderr
+    kq = subprocess.run(lenh, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace")
+    nhat_ky = kq.stderr
+    if kq.returncode != 0:
+        print(nhat_ky)
+        raise RuntimeError(
+            f"Hadoop job that bai (returncode={kq.returncode}), xem log Hadoop o tren")
 
     with open(os.path.join(thu_muc_ra, "part-00000"), encoding="utf-8") as f:
         return f.read().splitlines(), nhat_ky

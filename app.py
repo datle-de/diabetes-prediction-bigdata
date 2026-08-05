@@ -6,9 +6,6 @@ import job2
 from config import (MONGO_URI, DB_NAME, COLL_NAME, COLL_THONG_KE, BUCKETS,
                     GIOI, HUT, K, NGUONG)
 
-GIOI_FULL = list(GIOI)
-HUT_FULL = list(HUT)
-
 # ten dieu kien tren giao dien -> ten truong trong MongoDB
 KHOANG = {
     "tuoi": "age",
@@ -53,6 +50,16 @@ def tao_truy_van(gioi, hut, nhan, tuoi, bmi, hba1c, glucose, cao_ha, benh_tim):
     return q
 
 
+# tu 27 dong thong_ke suy ra tong so benh nhan va ty le mac chung, khong can tinh lai tu dau
+def tinh_tong_quan(dong):
+    # moi chi so deu phu het benh nhan, lay chi so dau de cong ra tong
+    chi_so_dau = dong[0]["chi_so"]
+    nhom_dau = [d for d in dong if d["chi_so"] == chi_so_dau]
+    tong_nguoi = sum(d["so_nguoi"] for d in nhom_dau)
+    tong_mac = sum(d["so_mac"] for d in nhom_dau)
+    return tong_nguoi, tong_mac
+
+
 def tab_thong_ke():
     st.header("Thống kê tỷ lệ mắc theo từng chỉ số")
     st.caption("Kết quả của job MapReduce thống kê chạy trên Hadoop: map phát ra cặp "
@@ -64,6 +71,11 @@ def tab_thong_ke():
     if not dong:
         st.warning("Chưa có kết quả thống kê. Chạy lệnh: python job1.py")
         return
+
+    tong_nguoi, tong_mac = tinh_tong_quan(dong)
+    c1, c2 = st.columns(2)
+    c1.metric("Tổng số bệnh nhân", f"{tong_nguoi:,}".replace(",", "."))
+    c2.metric("Tỷ lệ mắc chung", f"{100 * tong_mac / tong_nguoi:.2f}%")
 
     for chi_so in BUCKETS:
         bang = [{"Nhóm": d["nhom"], "Số người": d["so_nguoi"], "Số mắc": d["so_mac"],
@@ -86,8 +98,8 @@ def tab_tim_kiem():
                "sẵn trong dữ liệu, khác với tab Dự đoán là suy luận cho một người mới.")
 
     c1, c2, c3 = st.columns(3)
-    gioi = c1.multiselect("Giới tính", GIOI_FULL)
-    hut = c1.multiselect("Tiền sử hút thuốc", HUT_FULL)
+    gioi = c1.multiselect("Giới tính", GIOI)
+    hut = c1.multiselect("Tiền sử hút thuốc", HUT)
     nhan = c1.selectbox("Chẩn đoán", ["Tất cả", "Mắc (1)", "Không mắc (0)"])
 
     tuoi = c2.slider("Tuổi", 0.0, 100.0, (0.0, 100.0))
@@ -122,12 +134,12 @@ def tab_du_doan():
     mean, std = tham_so_chuan_hoa()
 
     c1, c2 = st.columns(2)
-    gioi = c1.selectbox("Giới tính", GIOI_FULL)
+    gioi = c1.selectbox("Giới tính", GIOI)
     tuoi = c1.number_input("Tuổi", 0.0, 120.0, 40.0, step=1.0)
     bmi = c1.number_input("BMI", 10.0, 60.0, 27.0, step=0.1)
     cao_ha = c1.checkbox("Có cao huyết áp")
 
-    hut = c2.selectbox("Tiền sử hút thuốc", HUT_FULL)
+    hut = c2.selectbox("Tiền sử hút thuốc", HUT)
     hba1c = c2.number_input("HbA1c", 3.0, 15.0, 5.5, step=0.1)
     glucose = c2.number_input("Đường huyết", 50, 400, 130, step=1)
     benh_tim = c2.checkbox("Có bệnh tim")
